@@ -5,7 +5,9 @@ Mouse:
   left button / middle button   paint, stamp
   scroll wheel                  change colour
   right button                  next stamp shape
-Keyboard: every key stamps a random shape somewhere on the page.
+Keyboard: every key stamps a random shape somewhere on the page. With the
+text tool (ABC), tap the page or drag out a box and type into it, like the text
+tool in Windows Paint.
 
 Grown-ups: hold Ctrl + Shift + Q (and nothing else) for 3 seconds to exit.
 Pictures are saved automatically to ~/Pictures/Euan Paint when the page is
@@ -64,7 +66,7 @@ SIZES = [
 ]
 STAMPS = ["star", "heart", "smiley", "flower", "sun",
           "fish", "car", "train", "butterfly", "rocket"]
-TOOLS = ["brush", "rainbow", "railway", "glitter", "bucket", "eraser", "size", "undo", "clear"]
+TOOLS = ["brush", "rainbow", "railway", "glitter", "text", "bucket", "eraser", "size", "undo", "clear"]
 UNDO_STEPS = 20
 GOLD = (255, 205, 40)
 
@@ -459,6 +461,34 @@ def render_stamp(shape, color, size):
     return smooth_down(s, (size, size))
 
 
+def letter_outline(font):
+    return max(2, round(font.get_height() * 0.04))
+
+
+def render_letter(font, ch, color):
+    """A big letter in colour with a darker outline, like the stamps."""
+    face = font.render(ch, True, color)
+    edge = font.render(ch, True, darker(color))
+    ow = letter_outline(font)
+    w, h = face.get_size()
+    s = pygame.Surface((w + 2 * ow, h + 2 * ow), pygame.SRCALPHA)
+    for i in range(16):
+        a = i * math.pi / 8
+        s.blit(edge, (round(ow + ow * math.cos(a)), round(ow + ow * math.sin(a))))
+    s.blit(face, (ow, ow))
+    return s
+
+
+def draw_dashed_rect(s, color, rect, dash, width):
+    x0, y0, x1, y1 = rect.left, rect.top, rect.right - 1, rect.bottom - 1
+    for a, b in (((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))):
+        length = math.hypot(b[0] - a[0], b[1] - a[1])
+        for i in range(0, int(length), 2 * dash):
+            t0, t1 = i / length, min(1.0, (i + dash) / length)
+            pygame.draw.line(s, color, (a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0),
+                             (a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1), width)
+
+
 def make_icon(size):
     s = pygame.Surface((size, size), pygame.SRCALPHA)
     pygame.draw.rect(s, (255, 250, 235), s.get_rect(), border_radius=size // 6)
@@ -753,6 +783,10 @@ class App:
         self.train_next = None  # newly drawn railway the train should visit next
         self.sprite_cache = {}
         self.tunnel_cache = {}
+        self.text_box = None   # box being typed in: dict(rect (canvas-local), text, typed_at)
+        self.text_drag = None  # canvas-local corner of a box being dragged out
+        self.letter_cache = {}
+        self.letter_fonts = {}
 
         self.pressed = set()
         self.shake = []          # recent (time, dx, dy) mouse moves
@@ -762,7 +796,7 @@ class App:
 
         self.now = 0.0
         self.color_changed_at = -10.0
-        self.speak_at = None
+        self.speech = None  # (when, spd-say arguments)
         self.last_wheel = self.last_pop = self.last_key_stamp = -10.0
         self.last_whistle = -10.0
 
@@ -836,7 +870,7 @@ class App:
             self.grab()
         elif t == pygame.KEYDOWN:
             self.pressed.add(e.key)
-            self.on_key(e.key)
+            self.on_key(e.key, e.unicode)
         elif t == pygame.KEYUP:
             self.pressed.discard(e.key)
         elif t == pygame.MOUSEWHEEL:
@@ -861,7 +895,7 @@ class App:
             self.mouse = pos
             self.motion(pos)
 
-    def on_key(self, key):
+    def on_key(self, key, text=""):
         if key == pygame.K_ESCAPE:
             self.help_until = self.now + 6
             return
@@ -873,6 +907,9 @@ class App:
             self.volume_repeat_at = self.now + 0.45
             return
         if key in MEDIA_KEYS or key in MODIFIER_KEYS or self.pressed & CTRL_KEYS:
+            return
+        if self.tool == "text":
+            self.type_key(key, text)
             return
         if self.now - self.last_key_stamp < 0.07:
             return
@@ -906,7 +943,7 @@ class App:
             return
         self.drawing = True
         self.prev = pos
-        if self.tool != "bucket":
+        if self.tool not in ("bucket", "text"):
             self.push_undo()
         if self.tool in ("brush", "eraser"):
             self.paint_segment(pos, pos)
@@ -924,6 +961,9 @@ class App:
             self.sounds.play("tinkle")
         elif self.tool == "stamp":
             self.place_stamp(pos, STAMPS[self.stamp_i], self.color, self.size["stamp"])
+        elif self.tool == "text":
+            self.commit_text()
+            self.text_drag = self.to_canvas(pos)
 
     def motion(self, pos):
         a, self.prev = self.prev, pos
@@ -977,7 +1017,7 @@ class App:
         if self.tool == "eraser":
             self.tool = "brush"
         self.sounds.note(i)
-        self.speak_at = self.now + 0.5
+        self.speech = (self.now + 0.5, ["spd-say", "-r", "-20", PALETTE[i][0]])
 
     # ---------------------------------------------------------- painting
     def to_canvas(self, p):
@@ -1066,6 +1106,167 @@ class App:
         if self.now - self.last_pop > 0.05:
             self.last_pop = self.now
             self.sounds.play("stamp_" + shape)
+
+    # ------------------------------------------------------------ typing
+    def type_key(self, key, text):
+        """Typing mode: keys go into the text box, like the text tool in Windows Paint."""
+        box = self.text_box
+        if key == pygame.K_BACKSPACE:
+            if box and box["text"]:
+                box["text"] = box["text"][:-1]
+                box["typed_at"] = self.now - 0.2  # no pop for the letter left at the end
+                self.sounds.play("click")
+            return
+        if key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            ch = "\n"
+        else:
+            # As typed: small letters, capitals with Shift or Caps Lock.
+            ch = text
+            if len(ch) != 1 or not ch.isprintable():
+                return
+        if box is None:
+            box = self.open_text_box()
+        new = box["text"] + ch
+        if box["rect"].top + self.text_height(new, box["rect"].w) > self.canvas_rect.h:
+            self.sounds.play("click")  # the box is full to the bottom of the page
+            return
+        box["text"] = new
+        box["typed_at"] = self.now
+        if ch.isalnum():
+            self.sounds.note(ord(ch.lower()) - ord("a") if ch.isalpha() else int(ch) if ch.isdigit() else 0)
+            self.speech = (self.now + 0.15, ["spd-say", "-r", "-20", "-c", ch])
+        elif ch.strip():
+            self.sounds.play("click")
+
+    def letter_font(self):
+        """The font for typed letters, sized by the Size button."""
+        px = round(self.size["stamp"] * 1.2)
+        font = self.letter_fonts.get(px)
+        if font is None:
+            font = self.letter_fonts[px] = pygame.font.Font(None, px)
+        return font
+
+    def glyph(self, ch):
+        font = self.letter_font()
+        key = (ch, self.color, font.get_height())
+        surf = self.letter_cache.get(key)
+        if surf is None:
+            if len(self.letter_cache) > 400:
+                self.letter_cache.clear()
+            surf = self.letter_cache[key] = render_letter(font, ch, self.color)
+        return surf
+
+    def text_metrics(self):
+        """(outline width, line height, padding inside the box)."""
+        font = self.letter_font()
+        return letter_outline(font), font.get_height(), round(10 * self.S)
+
+    def text_width(self, line):
+        ow = letter_outline(self.letter_font())
+        return sum(self.glyph(ch).get_width() - ow for ch in line) + ow
+
+    def text_lines(self, text, width):
+        """Break text into lines that fit width, wrapping between words where it can."""
+        width -= 2 * self.text_metrics()[2]
+        lines = []
+        for para in text.split("\n"):
+            line = ""
+            for ch in para:
+                if not line or self.text_width(line + ch) <= width:
+                    line += ch
+                    continue
+                cut = line.rfind(" ")
+                if ch != " " and cut > 0:
+                    lines.append(line[:cut])
+                    line = line[cut + 1:] + ch
+                else:
+                    lines.append(line)
+                    line = "" if ch == " " else ch
+            lines.append(line)
+        return lines
+
+    def text_height(self, text, width):
+        _, line_h, pad = self.text_metrics()
+        return len(self.text_lines(text, width)) * line_h + 2 * pad
+
+    def open_text_box(self, rect=None):
+        """Start a text box: the rectangle dragged out, or one line across the page at the pointer."""
+        self.commit_text()
+        S = self.S
+        _, line_h, pad = self.text_metrics()
+        m = round(16 * S)
+        cw, ch = self.canvas_rect.size
+        if rect is None or rect.w < 40 * S:
+            if self.canvas_rect.collidepoint(self.mouse):
+                x, y = self.to_canvas(self.mouse)
+                x, y = x - pad, y - line_h / 2 - pad  # the pointer sits in the first line
+            else:
+                x, y = m, m
+            rect = pygame.Rect(round(x), round(y), round(cw - m - x), 0)
+        rect.w = max(rect.w, self.letter_font().size("MMMM")[0] + 2 * pad)
+        rect.h = max(rect.h, line_h + 2 * pad)
+        rect = rect.clamp(pygame.Rect(0, 0, cw, ch)).clip(pygame.Rect(0, 0, cw, ch))
+        self.text_box = dict(rect=rect, text="", typed_at=self.now)
+        self.sounds.play("click")
+        return self.text_box
+
+    def commit_text(self):
+        """Paint the text box into the picture."""
+        box, self.text_box = self.text_box, None
+        if not box or not box["text"].strip():
+            return
+        self.push_undo()
+        self.draw_text(self.canvas, box, (0, 0), final=True)
+        self.dirty = True
+        self.sounds.play("pop")
+
+    def draw_text(self, dest, box, offset, final=False):
+        ow, line_h, pad = self.text_metrics()
+        rect = box["rect"].move(offset)
+        lines = self.text_lines(box["text"], rect.w)
+        t = (self.now - box["typed_at"]) / 0.2
+        for i, line in enumerate(lines):
+            x, y = rect.x + pad, rect.y + pad + i * line_h
+            for j, ch in enumerate(line):
+                surf = self.glyph(ch)
+                last = i == len(lines) - 1 and j == len(line) - 1
+                if last and not final and t < 1 and box["text"].endswith(ch):
+                    # The newest letter pops in like a stamp.
+                    k = max(0.01, ease_out_back(t))
+                    img = pygame.transform.smoothscale(
+                        surf, (max(1, round(surf.get_width() * k)), max(1, round(surf.get_height() * k))))
+                    dest.blit(img, img.get_rect(center=(x + surf.get_width() / 2, y + surf.get_height() / 2)))
+                else:
+                    dest.blit(surf, (x, y))
+                x += surf.get_width() - ow
+        return lines
+
+    def draw_text_ui(self):
+        """The text box being typed in, with its dashed frame and blinking caret,
+        or the box being dragged out."""
+        scr, S, cr = self.screen, self.S, self.canvas_rect
+        dash, width = round(12 * S), max(2, round(3 * S))
+        if self.text_drag is not None:
+            (x0, y0), (x1, y1) = self.text_drag, self.to_canvas(self.mouse)
+            rect = pygame.Rect(min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)).move(cr.topleft)
+            draw_dashed_rect(scr, (60, 150, 255), rect, dash, width)
+        box = self.text_box
+        if box is None:
+            return
+        ow, line_h, pad = self.text_metrics()
+        frame = box["rect"].move(cr.topleft)
+        frame.h = max(frame.h, self.text_height(box["text"], frame.w))
+        draw_dashed_rect(scr, (60, 150, 255), frame, dash, width)
+        lines = self.draw_text(scr, box, cr.topleft)
+        if self.now - box["typed_at"] > 0.5 and (self.now * 2) % 1 > 0.6:
+            return
+        font = self.letter_font()
+        cap = font.metrics("H")[0][3]
+        x = frame.x + pad + self.text_width(lines[-1])
+        y = frame.y + pad + (len(lines) - 1) * line_h + ow + font.get_ascent() - cap
+        bar = pygame.Rect(round(x), round(y), round(8 * S), round(cap))
+        pygame.draw.rect(scr, INK, bar.inflate(round(4 * S), round(4 * S)), border_radius=round(5 * S))
+        pygame.draw.rect(scr, self.color, bar, border_radius=round(4 * S))
 
     def glitter_segment(self, a, b):
         """Scatter sparkles and glitter dots along the stroke."""
@@ -1205,6 +1406,10 @@ class App:
 
     def end_stroke(self):
         self.drawing = False
+        if self.text_drag is not None:
+            (x0, y0), (x1, y1) = self.text_drag, self.to_canvas(self.mouse)
+            self.text_drag = None
+            self.open_text_box(pygame.Rect(min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)))
         rb, self.rainbow = self.rainbow, None
         if rb and len(rb["pts"]) > 1:
             cum = [0.0]
@@ -1513,6 +1718,7 @@ class App:
         del self.undo_stack[:-self.undo_steps]
 
     def undo(self):
+        self.commit_text()  # so undo takes back the whole text box
         if not self.undo_stack:
             self.sounds.play("click")
             return
@@ -1530,6 +1736,7 @@ class App:
         self.sounds.play("undo")
 
     def clear(self):
+        self.commit_text()
         self.commit_anims()
         self.commit_fills()
         self.push_undo()
@@ -1589,15 +1796,19 @@ class App:
         if self.undo_fx and self.now - self.undo_fx[1] > 0.3:
             self.undo_fx = None
 
-        if self.speak_at is not None and self.now >= self.speak_at:
-            self.speak_at = None
+        if self.speech is not None and self.now >= self.speech[0]:
+            _, args = self.speech
+            self.speech = None
             if self.voice:
                 try:
-                    subprocess.Popen(["spd-say", "-r", "-20", PALETTE[self.color_i][0]],
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 except OSError:
                     self.voice = False
 
+        if self.tool != "text":
+            # Picking another tool finishes the text box, as in Windows Paint.
+            self.commit_text()
+            self.text_drag = None
         self.update_trains(dt)
         # Holding a volume key keeps changing the volume, like on the desktop.
         held = self.pressed & {KEY_VOLUME_UP, KEY_VOLUME_DOWN}
@@ -1672,6 +1883,7 @@ class App:
             scr.blit(img, img.get_rect(center=(cr.x + x, cr.y + y)))
 
         self.draw_trains()
+        self.draw_text_ui()
 
         for x, y, _, _, life, max_life, r in self.smoke:
             frac = life / max_life
@@ -1821,6 +2033,13 @@ class App:
                 c = (cx + s * dx, cy + s * dy)
                 draw_sparkle(scr, INK, c, s * rr + lw(3), spin)
                 draw_sparkle(scr, col, c, s * rr, spin)
+        elif name == "text":
+            font = pygame.font.Font(None, round(s * 0.7))
+            letter = render_letter(font, "A", self.color)
+            scr.blit(letter, letter.get_rect(center=(cx - s * 0.06, cy + s * 0.04)))
+            bar = pygame.Rect(0, 0, max(lw(3), round(s * 0.05)), round(s * 0.42))
+            bar.center = (cx + s * 0.28, cy)
+            pygame.draw.rect(scr, INK, bar, border_radius=bar.w // 2)
         elif name == "bucket":
             body = [(cx - s * 0.26, cy - s * 0.12), (cx + s * 0.14, cy - s * 0.12),
                     (cx + s * 0.08, cy + s * 0.3), (cx - s * 0.2, cy + s * 0.3)]
@@ -1957,6 +2176,13 @@ class App:
             ghost.set_alpha(150)
             scr.blit(ghost, ghost.get_rect(center=(x, y)))
             ghost.set_alpha(255)
+        elif self.tool == "text":
+            # An I-beam, like a text pointer.
+            h, w = 34 * S, 12 * S
+            for col, lw in ((WHITE, round(7 * S)), (INK, round(3 * S))):
+                pygame.draw.line(scr, col, (x, y - h / 2), (x, y + h / 2), lw)
+                for dy in (-h / 2, h / 2):
+                    pygame.draw.line(scr, col, (x - w / 2, y + dy), (x + w / 2, y + dy), lw)
         elif self.tool == "rainbow":
             star = self.stamp_surface("star", GOLD, round(60 * S + self.size["stripe"] * 4))
             star = pygame.transform.rotozoom(star, math.sin(self.now * 3) * 12, 1)
@@ -2096,6 +2322,7 @@ class App:
                 self.window.flip()
             else:
                 pygame.display.flip()
+        self.commit_text()
         self.commit_anims()
         self.commit_fills()
         self.autosave()

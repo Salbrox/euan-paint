@@ -10,7 +10,7 @@ sounds, and no easy way out.
 | Scroll the mouse wheel | Changes colour. Plays a note, then says the colour's name out loud. The list wraps round forever. |
 | Left (or middle) click and drag | Paints with the current tool |
 | Right click | Switches to stamps; right click again for the next stamp |
-| Press any key | A random shape pops up somewhere on the page |
+| Press any key | A random shape pops up somewhere on the page (with the text tool on, it types instead) |
 | Lost the pointer? Wiggle the mouse | The pointer pops up big for a moment. Near the screen edges it also sends out rainbow ripples so it's easy to spot. |
 
 **Toolbar (left):**
@@ -26,6 +26,15 @@ sounds, and no easy way out.
   where it goes next. The train drives over the picture but isn't painted into
   it, so it doesn't show up in saved pictures.
 - **Glitter**: scatters twinkly sparkles and gold glitter in the current colour.
+- **Text** (the **A** with a cursor): typing mode, like the text tool in
+  Windows Paint. Tap the page to start a line of typing there, or drag out a
+  box to type in. Letters come out big and in the current colour (small
+  letters, or capitals with Shift or Caps Lock),
+  and each one plays a note and is said out loud. Words wrap at the edge of the
+  box, Enter starts a new line and Backspace rubs out the last letter. Changing
+  the colour or size while typing changes the whole box. Tapping somewhere else,
+  or picking another tool, paints the text into the picture; Undo then takes the
+  whole box back. While typing mode is on, keys type instead of stamping shapes.
 - **Bucket**: tap inside a shape to fill it with colour. The paint spreads out
   in a ripple from where you tapped.
 - **Eraser**: rubs out.
