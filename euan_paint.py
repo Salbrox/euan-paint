@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import time
+from datetime import date
 from pathlib import Path
 
 # These must be set before SDL starts.
@@ -64,6 +65,15 @@ SIZES = [
 ]
 STAMPS = ["star", "heart", "smiley", "flower", "sun",
           "fish", "car", "train", "butterfly", "rocket"]
+# Extra stamps that get their own column in the run up to Christmas.
+CHRISTMAS_STAMPS = ["tree", "snowman", "present", "candycane", "bell"]
+
+
+def is_christmas_season(today=None):
+    """1 to 25 December."""
+    today = today or date.today()
+    return today.month == 12 and today.day <= 25
+
 TOOLS = ["brush", "rainbow", "railway", "glitter", "bucket", "eraser", "size", "undo", "clear"]
 UNDO_STEPS = 20
 GOLD = (255, 205, 40)
@@ -456,6 +466,93 @@ def render_stamp(shape, color, size):
         poly(dark, [P(64, 54), P(80, 82), P(62, 76)])
         ellipse(color, R(33, 4, 34, 80))
         circle((170, 225, 255), 50, 36, 9)
+    elif shape == "tree":
+        pygame.draw.rect(s, (130, 80, 40), R(42, 80, 16, 16))
+        pygame.draw.rect(s, (80, 45, 20), R(42, 80, 16, 16), ow)
+        for top, bottom, half in ((14, 42, 22), (28, 62, 32), (44, 84, 42)):
+            poly(color, [P(50, top), P(50 + half, bottom), P(50 - half, bottom)])
+        for x, y, col in ((34, 78, (255, 60, 60)), (68, 76, (60, 150, 255)),
+                          (62, 56, (255, 215, 0)), (38, 57, (230, 90, 230)), (52, 38, (255, 140, 0))):
+            circle(col, x, y, 4.5)
+        face(50, 64, 0.9)
+        star = []
+        for i in range(10):
+            a = -math.pi / 2 + i * math.pi / 5
+            r = 13 if i % 2 == 0 else 5.5
+            star.append(P(50 + r * math.cos(a), 13 + r * math.sin(a)))
+        pygame.draw.polygon(s, GOLD, star)
+        pygame.draw.polygon(s, (190, 130, 0), star, ow)
+    elif shape == "snowman":
+        snow, snow_edge = (250, 252, 255), (150, 170, 200)
+        for x, y, r in ((50, 72, 25), (50, 38, 18)):
+            pygame.draw.circle(s, snow, P(x, y), r * u)
+            pygame.draw.circle(s, snow_edge, P(x, y), r * u, ow)
+        for y in (64, 76):
+            pygame.draw.circle(s, INK, P(50, y), 3 * u)
+        hat = R(36, 4, 28, 20)
+        pygame.draw.rect(s, color, hat, border_radius=round(3 * u))
+        pygame.draw.rect(s, dark, hat, ow, border_radius=round(3 * u))
+        brim = R(28, 21, 44, 6)
+        pygame.draw.rect(s, color, brim, border_radius=round(3 * u))
+        pygame.draw.rect(s, dark, brim, ow, border_radius=round(3 * u))
+        pygame.draw.circle(s, INK, P(43, 35), 2.8 * u)
+        pygame.draw.circle(s, INK, P(57, 35), 2.8 * u)
+        pygame.draw.polygon(s, (255, 140, 0), [P(49, 39), P(49, 44), P(64, 42)])
+        pygame.draw.arc(s, INK, R(42, 38, 16, 11), math.pi + 0.4, 2 * math.pi - 0.4,
+                        max(2, round(2 * u)))
+        scarf = R(32, 51, 36, 8)
+        pygame.draw.rect(s, color, scarf, border_radius=round(4 * u))
+        pygame.draw.rect(s, dark, scarf, ow, border_radius=round(4 * u))
+        tail = R(56, 54, 9, 18)
+        pygame.draw.rect(s, color, tail, border_radius=round(3 * u))
+        pygame.draw.rect(s, dark, tail, ow, border_radius=round(3 * u))
+    elif shape == "present":
+        ribbon = WHITE if abs(color[0] - 255) + abs(color[1] - 205) + color[2] < 150 else GOLD
+        box = R(12, 40, 76, 54)
+        lid = R(8, 30, 84, 16)
+        for rect in (box, lid):
+            pygame.draw.rect(s, color, rect, border_radius=round(4 * u))
+            pygame.draw.rect(s, dark, rect, ow, border_radius=round(4 * u))
+        pygame.draw.rect(s, ribbon, R(43, 31, 14, 62))
+        pygame.draw.rect(s, ribbon, R(13, 60, 74, 12))
+        for side in (-1, 1):
+            loop = [P(50, 30), P(50 + side * 26, 8), P(50 + side * 30, 26)]
+            pygame.draw.polygon(s, ribbon, loop)
+            pygame.draw.polygon(s, darker(ribbon, 0.7), loop, ow)
+        pygame.draw.circle(s, ribbon, P(50, 29), 7 * u)
+        pygame.draw.circle(s, darker(ribbon, 0.7), P(50, 29), 7 * u, ow)
+    elif shape == "candycane":
+        # A walking-stick hook: a half circle on top of a straight stick.
+        # Points about 3 units apart, so the stripes come out evenly spaced.
+        path = [(66 - 16 * math.cos(math.pi * i / 16), 30 - 16 * math.sin(math.pi * i / 16))
+                for i in range(17)]
+        path = path[::-1] + [(50, 30 + 3.2 * i) for i in range(1, 21)]
+        path = [P(x, y) for x, y in path][::-1]
+        width = round(15 * u)
+        pygame.draw.lines(s, dark, False, path, width + 2 * ow)
+        for p in (path[0], path[-1]):
+            pygame.draw.circle(s, dark, p, width / 2 + ow)
+        for i in range(len(path) - 1):
+            col = color if (i // 3) % 2 == 0 else WHITE
+            pygame.draw.line(s, col, path[i], path[i + 1], width)
+            pygame.draw.circle(s, col, path[i + 1], width / 2)
+        pygame.draw.circle(s, color, path[0], width / 2)
+    elif shape == "bell":
+        pts = [P(50, 14)]
+        for i in range(1, 9):
+            t = i / 8
+            pts.append(P(50 + (12 + 30 * t ** 1.8), 14 + 66 * t))
+        pts += [P(50 - (12 + 30 * (i / 8) ** 1.8), 14 + 66 * i / 8) for i in range(8, 0, -1)]
+        circle(GOLD, 50, 84, 8)
+        poly(color, pts)
+        rim = R(6, 74, 88, 12)
+        pygame.draw.ellipse(s, color, rim)
+        pygame.draw.ellipse(s, dark, rim, ow)
+        for dx in (-9, 9):
+            pygame.draw.ellipse(s, (60, 170, 70), R(50 + dx - 9, 6, 18, 10))
+            pygame.draw.ellipse(s, (25, 100, 40), R(50 + dx - 9, 6, 18, 10), ow)
+        circle((230, 30, 40), 50, 10, 5)
+        face(50, 50)
     return smooth_down(s, (size, size))
 
 
@@ -617,6 +714,26 @@ class Sounds:
         w, t = sweep(150, 1400, 0.7, 1.5)
         stamp["rocket"] = (w + 0.6 * noise(len(t), 3)) * np.minimum(1, t / 0.1) \
             * np.clip((0.7 - t) / 0.25, 0, 1)
+        # Christmas stamps.
+        stamp["tree"] = seq([(i * 0.06, bell(semi(st, 1046.5), 0.6, 8))
+                             for i, st in enumerate((12, 7, 4, 0, 4, 7, 12))], 1.0)
+        boof, t = sweep(260, 120, 0.22)
+        boof = (boof + 0.5 * noise(len(t), 12)) * np.exp(-t * 14)
+        stamp["snowman"] = seq([(0, boof), (0.16, boof * 0.7), (0.3, boof * 0.5)], 0.55)
+
+        def chord(sts, dur):
+            t = self._t(dur)
+            w = sum(np.sin(tau * semi(st, 392) * t) + 0.4 * np.sin(2 * tau * semi(st, 392) * t)
+                    for st in sts)
+            return w * np.minimum(1, t / 0.02) * np.clip((dur - t) / (dur * 0.4), 0, 1)
+        stamp["present"] = seq([(0, chord((0, 4, 7), 0.12)), (0.16, chord((5, 9, 12), 0.5))], 0.7)
+        w, t = sweep(500, 1600, 0.35, 0.8)
+        stamp["candycane"] = w * np.sin(np.pi * t / 0.35)
+        jingle = [(0.05 * i + rng.uniform(0, 0.03),
+                   bell(rng.uniform(2200, 3400), 0.25, 22) + 0.4 * noise(int(self.rate * 0.25), 2)
+                   * np.exp(-self._t(0.25) * 40))
+                  for i in range(10)]
+        stamp["bell"] = seq(jingle, 0.8)
         for name, wave in stamp.items():
             self.snd["stamp_" + name] = self._make(wave, 0.4)
 
@@ -694,8 +811,10 @@ class SystemVolume:
 
 class App:
     def __init__(self, screen, sounds, voice=True, windowed=False, window=None, mouse_scale=1.0,
-                 volume=None):
+                 volume=None, christmas=None):
         self.screen = screen
+        self.christmas = is_christmas_season() if christmas is None else christmas
+        self.stamps = STAMPS + CHRISTMAS_STAMPS if self.christmas else list(STAMPS)
         self.volume = volume if volume is not None else SystemVolume()
         self.volume_osd = None      # (level, muted, shown until)
         self.volume_repeat_at = 0.0
@@ -779,7 +898,10 @@ class App:
         self.TOOL_W = round(max(96 * S, min(150 * S, W // 13)))
         self.BAR_H = round(max(90 * S, min(130 * S, H // 9)))
         avail = H - self.BAR_H
-        self.canvas_rect = pygame.Rect(self.TOOL_W, 0, W - 2 * self.TOOL_W, avail)
+        # At Christmas a second stamp column sits between the canvas and the
+        # usual stamps, so the everyday stamps keep their place and size.
+        right = 2 * self.TOOL_W if self.christmas else self.TOOL_W
+        self.canvas_rect = pygame.Rect(self.TOOL_W, 0, W - self.TOOL_W - right, avail)
 
         def column(n, x0):
             b = int(min(self.TOOL_W - 20 * S, avail / n - 12 * S))
@@ -791,6 +913,13 @@ class App:
         self.tool_buttons = list(zip(TOOLS, rects))
         self.stamp_size, rects = column(len(STAMPS), W - self.TOOL_W)
         self.stamp_buttons = list(zip(range(len(STAMPS)), rects))
+        if self.christmas:
+            # Same button size as the everyday stamps, spread down the column.
+            n, b = len(CHRISTMAS_STAMPS), self.stamp_size
+            gap = (avail - b * n) / (n + 1)
+            x = W - 2 * self.TOOL_W + (self.TOOL_W - b) // 2
+            self.stamp_buttons += [(len(STAMPS) + i, pygame.Rect(x, round(gap * (i + 1) + b * i), b, b))
+                                   for i in range(n)]
 
         spacing = W / len(PALETTE)
         cy = H - self.BAR_H / 2
@@ -850,7 +979,7 @@ class App:
                 self.press(pos)
             elif e.button == 3:
                 if self.tool == "stamp":
-                    self.stamp_i = (self.stamp_i + 1) % len(STAMPS)
+                    self.stamp_i = (self.stamp_i + 1) % len(self.stamps)
                 self.tool = "stamp"
                 self.sounds.play("click")
         elif t == pygame.MOUSEBUTTONUP:
@@ -882,7 +1011,7 @@ class App:
         pos = (random.randint(area.left, area.right), random.randint(area.top, area.bottom))
         color = random.choice(PALETTE[:-1])[1]
         self.push_undo()
-        self.place_stamp(pos, random.choice(STAMPS), color, size, rot=random.uniform(-15, 15))
+        self.place_stamp(pos, random.choice(self.stamps), color, size, rot=random.uniform(-15, 15))
 
     def volume_key(self, key):
         """Do what the volume keys would do on the desktop, with a volume bar on screen."""
@@ -923,7 +1052,7 @@ class App:
             self.rainbow = dict(pts=[], stripe=self.size["stripe"])
             self.sounds.play("tinkle")
         elif self.tool == "stamp":
-            self.place_stamp(pos, STAMPS[self.stamp_i], self.color, self.size["stamp"])
+            self.place_stamp(pos, self.stamps[self.stamp_i], self.color, self.size["stamp"])
 
     def motion(self, pos):
         a, self.prev = self.prev, pos
@@ -943,7 +1072,7 @@ class App:
         elif self.tool == "stamp" and self.canvas_rect.collidepoint(pos):
             lx, ly = self.last_stamp_pos or (-9999, -9999)
             if math.hypot(pos[0] - lx, pos[1] - ly) > self.size["stamp"] * 0.9:
-                self.place_stamp(pos, STAMPS[self.stamp_i], self.color, self.size["stamp"])
+                self.place_stamp(pos, self.stamps[self.stamp_i], self.color, self.size["stamp"])
 
     def click_ui(self, pos):
         for name, rect in self.tool_buttons:
@@ -964,7 +1093,7 @@ class App:
             if rect.collidepoint(pos):
                 self.tool = "stamp"
                 self.stamp_i = i
-                self.sounds.play("stamp_" + STAMPS[i])
+                self.sounds.play("stamp_" + self.stamps[i])
                 return
         if pos[1] > self.H - self.BAR_H:
             i = int(pos[0] // self.swatch_spacing)
@@ -1884,11 +2013,26 @@ class App:
         scr = self.screen
         pygame.draw.rect(scr, (195, 232, 255),
                          (self.W - self.TOOL_W, 0, self.TOOL_W, self.H - self.BAR_H))
+        if self.christmas:
+            self.draw_christmas_column()
         icon_size = round(self.stamp_size * 0.8)
         for i, r in self.stamp_buttons:
             self.button(r, self.tool == "stamp" and i == self.stamp_i)
-            icon = self.stamp_surface(STAMPS[i], self.color, icon_size)
+            icon = self.stamp_surface(self.stamps[i], self.color, icon_size)
             scr.blit(icon, icon.get_rect(center=r.center))
+
+    def draw_christmas_column(self):
+        """A deep green strip with gently falling snow behind the Christmas stamps."""
+        S = self.S
+        strip = pygame.Rect(self.W - 2 * self.TOOL_W, 0, self.TOOL_W, self.H - self.BAR_H)
+        pygame.draw.rect(self.screen, (40, 120, 70), strip)
+        rnd = random.Random(25)
+        for _ in range(40):
+            x = strip.x + rnd.uniform(0, strip.w)
+            speed = rnd.uniform(12, 30) * S
+            y = (rnd.uniform(0, strip.h) + self.now * speed) % strip.h
+            x += math.sin(self.now * 0.8 + y * 0.02) * 4 * S
+            pygame.draw.circle(self.screen, (235, 245, 255), (x, y), rnd.uniform(1.5, 3.5) * S)
 
     def draw_palette(self):
         scr = self.screen
@@ -1953,7 +2097,7 @@ class App:
             pygame.draw.aacircle(scr, WHITE, (x, y), r)
             pygame.draw.aacircle(scr, (150, 60, 90), (x, y), r, round(3 * S))
         elif self.tool == "stamp":
-            ghost = self.stamp_surface(STAMPS[self.stamp_i], self.color, self.size["stamp"])
+            ghost = self.stamp_surface(self.stamps[self.stamp_i], self.color, self.size["stamp"])
             ghost.set_alpha(150)
             scr.blit(ghost, ghost.get_rect(center=(x, y)))
             ghost.set_alpha(255)
@@ -2147,6 +2291,8 @@ def main():
                     help="run in a normal window that can be closed (for grown-ups testing)")
     ap.add_argument("--no-sound", action="store_true", help="turn off sound effects")
     ap.add_argument("--no-voice", action="store_true", help="don't speak colour names")
+    ap.add_argument("--christmas", choices=["auto", "on", "off"], default="auto",
+                    help="Christmas stamps: auto shows them 1-25 December (default)")
     ap.add_argument("--make-icon", metavar="PNG", help="write the app icon to PNG and exit")
     args = ap.parse_args()
 
@@ -2158,7 +2304,8 @@ def main():
     pygame.font.init()
     sounds = Sounds(enabled=not args.no_sound)
     App(screen, sounds, voice=not args.no_voice, windowed=args.windowed,
-        window=window, mouse_scale=mouse_scale).run()
+        window=window, mouse_scale=mouse_scale,
+        christmas={"auto": None, "on": True, "off": False}[args.christmas]).run()
     pygame.quit()
 
 

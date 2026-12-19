@@ -41,6 +41,12 @@ butterfly and rocket. They come out in the current colour with a pop and
 confetti, and each one makes its own noise: the car beeps, the fish blows
 bubbles, the rocket whooshes, the train toots. Drag to leave a trail of them.
 
+**Christmas stamps (1 to 25 December):** a second column of stamps appears, on
+a green strip with falling snow: a Christmas tree, a snowman, a present, a
+candy cane and a jingle bell, each with its own sound. The everyday stamps stay
+where they always are. Pressing keys can pop up Christmas shapes too. From 26
+December they go away until next year.
+
 **Colours (bottom):** 14 swatches. Click one, or just scroll.
 
 ## Setup
@@ -119,6 +125,7 @@ something was drawn.
 | `--windowed` | Opens in a normal window you can close, for trying things out |
 | `--no-sound` | No sound effects |
 | `--no-voice` | Doesn't say colour names |
+| `--christmas on` / `off` | Show or hide the Christmas stamps whatever the date (normally they show 1 to 25 December) |
 | `--make-icon FILE.png` | Writes the app icon to a file and exits (used by `install.sh`) |
 
 ## Troubleshooting
