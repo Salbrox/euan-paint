@@ -25,6 +25,11 @@ sounds, and no easy way out.
   track, as if the tunnels were joined underground. A newly drawn track is
   where it goes next. The train drives over the picture but isn't painted into
   it, so it doesn't show up in saved pictures.
+- **Musical notes**: each tap on the page adds the next note of the scale (do,
+  re, mi, fa, so, la, ti, do, then round again) and plays it. Every note has
+  its own colour and a smiley face. Tap a note to hear it again, or drag across
+  several to play them like a xylophone. The eraser rubs notes out, undo takes
+  them back, and they're included in saved pictures.
 - **Glitter**: scatters twinkly sparkles and gold glitter in the current colour.
 - **Bucket**: tap inside a shape to fill it with colour. The paint spreads out
   in a ripple from where you tapped.

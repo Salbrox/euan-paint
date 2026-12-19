@@ -74,10 +74,17 @@ def is_christmas_season(today=None):
     today = today or date.today()
     return today.month == 12 and today.day <= 25
 
-TOOLS = ["brush", "rainbow", "railway", "glitter", "bucket", "eraser", "size", "undo", "clear"]
+TOOLS = ["brush", "rainbow", "railway", "music", "glitter", "bucket", "eraser", "size", "undo",
+         "clear"]
 # Tools the size button changes. With any other tool picked, a tap on the size
 # button picks the brush instead: little ones often press it wanting to paint.
-SIZED_TOOLS = {"brush", "rainbow", "railway", "eraser", "stamp"}
+SIZED_TOOLS = {"brush", "rainbow", "railway", "music", "eraser", "stamp"}
+# Musical notes go up the scale, one per tap, then start again at the bottom.
+# Each has its own colour (like a children's xylophone) so they're easy to tell apart.
+SOLFA = [("do", (230, 40, 40)), ("re", (255, 140, 0)), ("mi", (255, 200, 0)),
+         ("fa", (60, 180, 60)), ("so", (0, 185, 190)), ("la", (40, 110, 255)),
+         ("ti", (150, 70, 210)), ("do", (230, 40, 40))]
+SOLFA_STEPS = [0, 2, 4, 5, 7, 9, 11, 12]
 BOUNCE_SECONDS = 0.45
 UNDO_STEPS = 20
 GOLD = (255, 205, 40)
@@ -560,6 +567,43 @@ def render_stamp(shape, color, size):
     return smooth_down(s, (size, size))
 
 
+def render_note(i, size, font=None):
+    """A smiling quaver in note i's colour, with its name underneath when a font is given."""
+    S = size * 2
+    s = pygame.Surface((S, S), pygame.SRCALPHA)
+    u = S / 100
+    color = SOLFA[i][1]
+    dark = darker(color)
+    ow = max(2, round(2.6 * u))
+
+    def P(x, y):
+        return (x * u, y * u)
+
+    # Stem and flag first, so the head sits on top.
+    stem = pygame.Rect(round(56 * u), round(8 * u), round(8 * u), round(56 * u))
+    pygame.draw.rect(s, dark, stem.inflate(ow * 2, ow * 2), border_radius=round(3 * u))
+    pygame.draw.rect(s, color, stem, border_radius=round(3 * u))
+    flag = [P(60, 8), P(78, 18), P(88, 34), P(84, 50), P(80, 36), P(70, 28), P(62, 26)]
+    pygame.draw.polygon(s, color, flag)
+    pygame.draw.polygon(s, dark, flag, ow)
+    head = pygame.Surface((round(52 * u), round(38 * u)), pygame.SRCALPHA)
+    pygame.draw.ellipse(head, color, head.get_rect())
+    pygame.draw.ellipse(head, dark, head.get_rect(), ow)
+    head = pygame.transform.rotate(head, 20)
+    s.blit(head, head.get_rect(center=P(40, 66)))
+    feature = WHITE if luma(color) < 90 else INK
+    for dx in (-7, 7):
+        pygame.draw.circle(s, feature, P(40 + dx, 62 - dx * 0.35), 3.4 * u)
+    pygame.draw.arc(s, feature, pygame.Rect(round(31 * u), round(62 * u), round(18 * u), round(12 * u)),
+                    math.pi + 0.5, 2 * math.pi - 0.1, max(2, round(2.4 * u)))
+    if font is not None:
+        label = font.render(SOLFA[i][0], True, dark)
+        k = (14 * u) / label.get_height()
+        label = pygame.transform.smoothscale(label, (round(label.get_width() * k), round(14 * u)))
+        s.blit(label, label.get_rect(center=P(40, 92)))
+    return smooth_down(s, (size, size))
+
+
 def make_icon(size):
     s = pygame.Surface((size, size), pygame.SRCALPHA)
     pygame.draw.rect(s, (255, 250, 235), s.get_rect(), border_radius=size // 6)
@@ -658,6 +702,15 @@ class Sounds:
             f = f0 + (f1 - f0) * (t / dur) ** curve
             return np.sin(tau * np.cumsum(f) / self.rate), t
 
+        # Musical notes: a soft music-box tone for each note of the scale.
+        self.snd["solfa"] = []
+        for st in SOLFA_STEPS:
+            f = semi(st)
+            t = self._t(1.0)
+            w = (np.sin(tau * f * t) + 0.45 * np.sin(2 * tau * f * t) * np.exp(-t * 6)
+                 + 0.15 * np.sin(3 * tau * f * t) * np.exp(-t * 10))
+            self.snd["solfa"].append(self._make(w * np.exp(-t * 3.5) * np.minimum(1, t / 0.005), 0.4))
+
         def seq(parts, total):
             out = np.zeros(int(self.rate * total))
             for start, w in parts:
@@ -740,6 +793,10 @@ class Sounds:
         stamp["bell"] = seq(jingle, 0.8)
         for name, wave in stamp.items():
             self.snd["stamp_" + name] = self._make(wave, 0.4)
+
+    def solfa(self, i):
+        if self.ok:
+            self.snd["solfa"][i].play()
 
     def play(self, name):
         if not self.ok:
@@ -848,6 +905,9 @@ class App:
         self.size_i = 1
         self.stamp_i = 0
         self.bounces = {}     # toolbar button name -> time it was last bounced
+        self.notes = []       # musical notes: dict(pos (canvas-local), i, size, played)
+        self.note_i = 0       # which note of the scale the next tap adds
+        self.note_under = None  # note the pointer is on while dragging, so it plays once
 
         self.drawing = False
         self.mouse = self.prev = self.canvas_rect.center
@@ -1058,6 +1118,15 @@ class App:
             self.sounds.play("tinkle")
         elif self.tool == "stamp":
             self.place_stamp(pos, self.stamps[self.stamp_i], self.color, self.size["stamp"])
+        elif self.tool == "music":
+            note = self.note_at(pos)
+            if note:
+                self.undo_stack.pop()  # just playing a note changes nothing
+                self.play_note(note)
+            else:
+                self.add_note(pos)
+                note = self.notes[-1]
+            self.note_under = note
 
     def motion(self, pos):
         a, self.prev = self.prev, pos
@@ -1074,6 +1143,12 @@ class App:
             self.paint_segment(a, pos)
         elif self.tool == "glitter":
             self.glitter_segment(a, pos)
+        elif self.tool == "music":
+            # Running a finger across the notes plays each one, like a xylophone.
+            note = self.note_at(pos)
+            if note is not None and note is not self.note_under:
+                self.play_note(note)
+            self.note_under = note
         elif self.tool == "stamp" and self.canvas_rect.collidepoint(pos):
             lx, ly = self.last_stamp_pos or (-9999, -9999)
             if math.hypot(pos[0] - lx, pos[1] - ly) > self.size["stamp"] * 0.9:
@@ -1098,8 +1173,11 @@ class App:
                     self.sounds.play("click")
                 else:
                     self.tool = name
-                    self.sounds.play({"rainbow": "tinkle", "glitter": "tinkle",
-                                      "bucket": "sploosh"}.get(name, "click"))
+                    if name == "music":
+                        self.sounds.solfa(self.note_i)
+                    else:
+                        self.sounds.play({"rainbow": "tinkle", "glitter": "tinkle",
+                                          "bucket": "sploosh"}.get(name, "click"))
                 return
         for i, rect in self.stamp_buttons:
             if rect.collidepoint(pos):
@@ -1125,6 +1203,11 @@ class App:
         return (p[0] - self.canvas_rect.x, p[1] - self.canvas_rect.y)
 
     def paint_segment(self, a, b):
+        if self.tool == "eraser" and self.notes:
+            r = self.size["eraser"]
+            self.notes = [n for n in self.notes
+                          if math.hypot(self.canvas_rect.x + n["pos"][0] - b[0],
+                                        self.canvas_rect.y + n["pos"][1] - b[1]) > r + n["size"] * 0.2]
         if self.tool == "eraser":
             radius, color = self.size["eraser"], WHITE
         else:
@@ -1345,6 +1428,7 @@ class App:
         self.fills.clear()
 
     def end_stroke(self):
+        self.note_under = None
         self.drawing = False
         rb, self.rainbow = self.rainbow, None
         if rb and len(rb["pts"]) > 1:
@@ -1643,6 +1727,55 @@ class App:
             for front, _, (x, y) in rail["tunnels"]:
                 self.screen.blit(front, (ox + x, oy + y))
 
+    # ------------------------------------------------------- musical notes
+    def note_surface(self, i, size, label=True):
+        key = ("note", i, size, label)
+        surf = self.stamp_cache.get(key)
+        if surf is None:
+            surf = self.stamp_cache[key] = render_note(i, size, self.font if label else None)
+        return surf
+
+    def note_at(self, pos):
+        """The note under the pointer, if any (the newest one if they overlap)."""
+        x, y = self.to_canvas(pos)
+        for n in reversed(self.notes):
+            if math.hypot(n["pos"][0] - x, n["pos"][1] - y) < n["size"] * 0.5:
+                return n
+        return None
+
+    def add_note(self, pos):
+        note = dict(pos=self.to_canvas(pos), i=self.note_i, size=self.size["stamp"], added=self.now)
+        self.notes.append(note)
+        self.note_i = (self.note_i + 1) % len(SOLFA)
+        self.dirty = True
+        self.play_note(note)
+
+    def play_note(self, note):
+        note["played"] = self.now
+        self.sounds.solfa(note["i"])
+        x, y = self.canvas_rect.x + note["pos"][0], self.canvas_rect.y + note["pos"][1]
+        col = SOLFA[note["i"]][1]
+        for _ in range(5):
+            a = random.uniform(0, 2 * math.pi)
+            d = note["size"] * random.uniform(0.45, 0.65)
+            life = random.uniform(0.35, 0.6)
+            self.twinkles.append([x + d * math.cos(a), y + d * math.sin(a), life, life,
+                                  random.uniform(6, 11) * self.S, col, random.uniform(0, 1)])
+
+    def draw_notes(self, dest, offset, now=None):
+        for n in self.notes:
+            surf = self.note_surface(n["i"], n["size"])
+            k = 1.0
+            if now is not None:
+                k = ease_out_back(min(1.0, (now - n["added"]) / 0.3))
+                t = now - n.get("played", -10.0)
+                if t < 0.4:
+                    k *= 1 + 0.25 * math.sin(math.pi * t / 0.4) * (1 - t / 0.4)
+            if k != 1.0:
+                w, h = surf.get_size()
+                surf = pygame.transform.smoothscale(surf, (max(1, round(w * k)), max(1, round(h * k))))
+            dest.blit(surf, surf.get_rect(center=(offset[0] + n["pos"][0], offset[1] + n["pos"][1])))
+
     def push_undo(self):
         """Remember the page as it looks now, including stamps and fills still animating."""
         snap = self.canvas.copy()
@@ -1650,7 +1783,8 @@ class App:
             snap.blit(surf, surf.get_rect(center=(round(x), round(y))))
         for surf, box, _, _, _ in self.fills:
             snap.blit(surf, box)
-        self.undo_stack.append((snap, list(self.railways), list(self.rainbows)))
+        self.undo_stack.append((snap, list(self.railways), list(self.rainbows),
+                                list(self.notes), self.note_i))
         del self.undo_stack[:-self.undo_steps]
 
     def undo(self):
@@ -1662,7 +1796,7 @@ class App:
         self.fills.clear()
         self.clear_fx = None
         self.undo_fx = (self.canvas, self.now)
-        self.canvas, self.railways, self.rainbows = self.undo_stack.pop()
+        self.canvas, self.railways, self.rainbows, self.notes, self.note_i = self.undo_stack.pop()
         self.rainbow = None
         self.sparkle_runs = [r for r in self.sparkle_runs if any(r["rb"] is b for b in self.rainbows)]
         self.track = None
@@ -1681,6 +1815,8 @@ class App:
         self.trains = []
         self.rainbows = []
         self.sparkle_runs = []
+        self.notes = []
+        self.note_i = 0
         self.dirty = False
         self.sounds.play("whoosh")
 
@@ -1690,7 +1826,11 @@ class App:
         try:
             SAVE_DIR.mkdir(parents=True, exist_ok=True)
             path = SAVE_DIR / time.strftime("euan-%Y-%m-%d-%H%M%S.png")
-            pygame.image.save(self.canvas, str(path))
+            picture = self.canvas
+            if self.notes:
+                picture = self.canvas.copy()
+                self.draw_notes(picture, (0, 0))
+            pygame.image.save(picture, str(path))
         except (OSError, pygame.error) as exc:
             print(f"Euan Paint: could not save picture ({exc})", file=sys.stderr)
 
@@ -1812,6 +1952,7 @@ class App:
             img = pygame.transform.smoothscale(surf, (sw, sh))
             scr.blit(img, img.get_rect(center=(cr.x + x, cr.y + y)))
 
+        self.draw_notes(scr, cr.topleft, self.now)
         self.draw_trains()
 
         for x, y, _, _, life, max_life, r in self.smoke:
@@ -2000,6 +2141,10 @@ class App:
                                       cy + s * 0.18 * math.sin(0.6), s * 0.24, s * 0.3, -0.6)
             pygame.draw.polygon(scr, (120, 160, 255), tip)
             pygame.draw.polygon(scr, (40, 70, 160), tip, lw(3))
+        elif name == "music":
+            for i, dx, dy, k2 in ((0, -0.15, 0.06, 0.62), (5, 0.17, -0.08, 0.5)):
+                note = self.note_surface(i, round(s * k2), label=False)
+                scr.blit(note, note.get_rect(center=(cx + s * dx, cy + s * dy)))
         elif name == "size":
             for i, rad in enumerate((0.06, 0.1, 0.15)):
                 col = self.color if i == self.size_i else (205, 205, 215)
@@ -2126,6 +2271,18 @@ class App:
             ghost.set_alpha(150)
             scr.blit(ghost, ghost.get_rect(center=(x, y)))
             ghost.set_alpha(255)
+        elif self.tool == "music":
+            note = self.note_at(self.mouse)
+            if note is None:
+                ghost = self.note_surface(self.note_i, self.size["stamp"])
+                ghost.set_alpha(130)
+                scr.blit(ghost, ghost.get_rect(center=(x, y)))
+                ghost.set_alpha(255)
+            else:
+                # Over a note: a ring says "tap me to play".
+                c = (self.canvas_rect.x + note["pos"][0], self.canvas_rect.y + note["pos"][1])
+                pygame.draw.aacircle(scr, SOLFA[note["i"]][1], c, note["size"] * 0.55,
+                                     round(4 * S))
         elif self.tool == "rainbow":
             star = self.stamp_surface("star", GOLD, round(60 * S + self.size["stripe"] * 4))
             star = pygame.transform.rotozoom(star, math.sin(self.now * 3) * 12, 1)
