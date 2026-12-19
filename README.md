@@ -30,7 +30,10 @@ sounds, and no easy way out.
   in a ripple from where you tapped.
 - **Eraser**: rubs out.
 - **Size**: switches between small, medium and big. It changes the brush,
-  rainbow star, railway (and its train), eraser and stamps.
+  rainbow star, railway (and its train), eraser and stamps. Glitter and the
+  bucket have no size, so if one of those is picked, tapping Size picks the
+  brush instead (small children often press it wanting to paint). The brush
+  button gives a little bounce so you can see what happened.
 - **Undo** (curly blue arrow): takes back the last thing done. Press it again
   to go further back, up to 20 steps. It can even bring back a page that was
   cleared with the bin.

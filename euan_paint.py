@@ -65,6 +65,10 @@ SIZES = [
 STAMPS = ["star", "heart", "smiley", "flower", "sun",
           "fish", "car", "train", "butterfly", "rocket"]
 TOOLS = ["brush", "rainbow", "railway", "glitter", "bucket", "eraser", "size", "undo", "clear"]
+# Tools the size button changes. With any other tool picked, a tap on the size
+# button picks the brush instead: little ones often press it wanting to paint.
+SIZED_TOOLS = {"brush", "rainbow", "railway", "eraser", "stamp"}
+BOUNCE_SECONDS = 0.45
 UNDO_STEPS = 20
 GOLD = (255, 205, 40)
 
@@ -724,6 +728,7 @@ class App:
         self.color_i = 0
         self.size_i = 1
         self.stamp_i = 0
+        self.bounces = {}     # toolbar button name -> time it was last bounced
 
         self.drawing = False
         self.mouse = self.prev = self.canvas_rect.center
@@ -952,8 +957,15 @@ class App:
                     self.clear()
                 elif name == "undo":
                     self.undo()
+                elif name == "size" and self.tool not in SIZED_TOOLS:
+                    # Size does nothing for this tool, so they most likely wanted
+                    # to paint: hand them the brush and bounce it so they see it.
+                    self.tool = "brush"
+                    self.bounces["brush"] = self.now
+                    self.sounds.play("click")
                 elif name == "size":
                     self.size_i = (self.size_i + 1) % len(SIZES)
+                    self.bounces["size"] = self.now
                     self.sounds.play("click")
                 else:
                     self.tool = name
@@ -1774,6 +1786,19 @@ class App:
         pygame.draw.rect(scr, (255, 232, 170), (0, 0, self.TOOL_W, self.H - self.BAR_H))
         for name, r in self.tool_buttons:
             base = (255, 215, 215) if name == "clear" else WHITE
+            t = self.now - self.bounces.get(name, -10.0)
+            if t < BOUNCE_SECONDS:
+                # A quick springy "boing": swell up, then settle back.
+                k = 1 + 0.28 * math.sin(math.pi * t / BOUNCE_SECONDS) * (1 - t / BOUNCE_SECONDS)
+                face = pygame.Surface((r.w, r.h + math.ceil(5 * self.S)), pygame.SRCALPHA)
+                saved, self.screen = self.screen, face
+                self.button(r.move(-r.x, -r.y), name == self.tool, base)
+                self.screen = saved
+                face.blit(self.tool_icon(name, r.w), (0, 0))
+                w, h = face.get_size()
+                big = pygame.transform.smoothscale(face, (round(w * k), round(h * k)))
+                scr.blit(big, big.get_rect(center=(r.centerx, r.y + h / 2)))
+                continue
             self.button(r, name == self.tool, base)
             scr.blit(self.tool_icon(name, r.w), r.topleft)
 
