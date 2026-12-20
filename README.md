@@ -25,6 +25,11 @@ sounds, and no easy way out.
   track, as if the tunnels were joined underground. A newly drawn track is
   where it goes next. The train drives over the picture but isn't painted into
   it, so it doesn't show up in saved pictures.
+- **Musical notes**: each tap on the page adds the next note of the scale (do,
+  re, mi, fa, so, la, ti, do, then round again) and plays it. Every note has
+  its own colour and a smiley face. Tap a note to hear it again, or drag across
+  several to play them like a xylophone. The eraser rubs notes out, undo takes
+  them back, and they're included in saved pictures.
 - **Glitter**: scatters twinkly sparkles and gold glitter in the current colour.
 - **Text** (the **A** with a cursor): typing mode, like the text tool in
   Windows Paint. Tap the page to start a line of typing there, or drag out a
@@ -39,7 +44,10 @@ sounds, and no easy way out.
   in a ripple from where you tapped.
 - **Eraser**: rubs out.
 - **Size**: switches between small, medium and big. It changes the brush,
-  rainbow star, railway (and its train), eraser and stamps.
+  rainbow star, railway (and its train), eraser, stamps and text. Glitter and the
+  bucket have no size, so if one of those is picked, tapping Size picks the
+  brush instead (small children often press it wanting to paint). The brush
+  button gives a little bounce so you can see what happened.
 - **Undo** (curly blue arrow): takes back the last thing done. Press it again
   to go further back, up to 20 steps. It can even bring back a page that was
   cleared with the bin.
