@@ -10,7 +10,7 @@ sounds, and no easy way out.
 | Scroll the mouse wheel | Changes colour. Plays a note, then says the colour's name out loud. The list wraps round forever. |
 | Left (or middle) click and drag | Paints with the current tool |
 | Right click | Switches to stamps; right click again for the next stamp |
-| Press any key | A random shape pops up somewhere on the page |
+| Press any key | A random shape pops up somewhere on the page (with the text tool on, it types instead) |
 | Lost the pointer? Wiggle the mouse | The pointer pops up big for a moment. Near the screen edges it also sends out rainbow ripples so it's easy to spot. |
 
 **Toolbar (left):**
@@ -25,12 +25,29 @@ sounds, and no easy way out.
   track, as if the tunnels were joined underground. A newly drawn track is
   where it goes next. The train drives over the picture but isn't painted into
   it, so it doesn't show up in saved pictures.
+- **Musical notes**: each tap on the page adds the next note of the scale (do,
+  re, mi, fa, so, la, ti, do, then round again) and plays it. Every note has
+  its own colour and a smiley face. Tap a note to hear it again, or drag across
+  several to play them like a xylophone. The eraser rubs notes out, undo takes
+  them back, and they're included in saved pictures.
 - **Glitter**: scatters twinkly sparkles and gold glitter in the current colour.
+- **Text** (the **A** with a cursor): typing mode, like the text tool in
+  Windows Paint. Tap the page to start a line of typing there, or drag out a
+  box to type in. Letters come out big and in the current colour (small
+  letters, or capitals with Shift or Caps Lock),
+  and each one plays a note and is said out loud. Words wrap at the edge of the
+  box, Enter starts a new line and Backspace rubs out the last letter. Changing
+  the colour or size while typing changes the whole box. Tapping somewhere else,
+  or picking another tool, paints the text into the picture; Undo then takes the
+  whole box back. While typing mode is on, keys type instead of stamping shapes.
 - **Bucket**: tap inside a shape to fill it with colour. The paint spreads out
   in a ripple from where you tapped.
 - **Eraser**: rubs out.
 - **Size**: switches between small, medium and big. It changes the brush,
-  rainbow star, railway (and its train), eraser and stamps.
+  rainbow star, railway (and its train), eraser, stamps and text. Glitter and the
+  bucket have no size, so if one of those is picked, tapping Size picks the
+  brush instead (small children often press it wanting to paint). The brush
+  button gives a little bounce so you can see what happened.
 - **Undo** (curly blue arrow): takes back the last thing done. Press it again
   to go further back, up to 20 steps. It can even bring back a page that was
   cleared with the bin.
@@ -40,6 +57,12 @@ sounds, and no easy way out.
 butterfly and rocket. They come out in the current colour with a pop and
 confetti, and each one makes its own noise: the car beeps, the fish blows
 bubbles, the rocket whooshes, the train toots. Drag to leave a trail of them.
+
+**Christmas stamps (1 to 25 December):** a second column of stamps appears, on
+a green strip with falling snow: a Christmas tree, a snowman, a present, a
+candy cane and a jingle bell, each with its own sound. The everyday stamps stay
+where they always are. Pressing keys can pop up Christmas shapes too. From 26
+December they go away until next year.
 
 **Colours (bottom):** 14 swatches. Click one, or just scroll.
 
@@ -119,6 +142,7 @@ something was drawn.
 | `--windowed` | Opens in a normal window you can close, for trying things out |
 | `--no-sound` | No sound effects |
 | `--no-voice` | Doesn't say colour names |
+| `--christmas on` / `off` | Show or hide the Christmas stamps whatever the date (normally they show 1 to 25 December) |
 | `--make-icon FILE.png` | Writes the app icon to a file and exits (used by `install.sh`) |
 
 ## Troubleshooting
