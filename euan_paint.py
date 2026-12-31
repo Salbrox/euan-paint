@@ -92,6 +92,21 @@ BOUNCE_SECONDS = 0.45
 UNDO_STEPS = 20
 GOLD = (255, 205, 40)
 
+# The window dressing: a wooden paintbox around the paper.
+BIRCH = (236, 200, 142)
+BIRCH_DARK = (176, 128, 74)
+TRAY = (112, 190, 206)         # the painted inside of the box
+CHRISTMAS_TRAY = (36, 122, 78)
+BLOCK = (255, 251, 242)        # tool and stamp blocks
+CARD = (255, 251, 242)         # message panels
+# Buttons that do something once (rather than being picked) are round.
+ACTIONS = {"size": BLOCK, "undo": (64, 146, 240), "clear": (240, 88, 88)}
+BLOCK_SIDE = (222, 190, 142)
+BLOCK_SCALE = 0.9              # blocks are drawn a bit smaller than the area that can be tapped
+PICKED_SCALE = 1.14
+# Icons that change with the current colour.
+COLORED_TOOLS = {"brush", "glitter", "text", "bucket", "size"}
+
 CTRL_KEYS = {pygame.K_LCTRL, pygame.K_RCTRL}
 SHIFT_KEYS = {pygame.K_LSHIFT, pygame.K_RSHIFT}
 MODIFIER_KEYS = CTRL_KEYS | SHIFT_KEYS | {
@@ -170,6 +185,81 @@ def rotated_rect_points(cx, cy, w, h, angle):
     for x, y in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2)):
         pts.append((cx + x * ca - y * sa, cy + x * sa + y * ca))
     return pts
+
+
+def fat_polygon(s, color, pts, r):
+    """A polygon grown by r with rounded corners."""
+    pygame.draw.polygon(s, color, pts)
+    for a, b in zip(pts, pts[1:] + pts[:1]):
+        fat_line(s, color, a, b, r)
+
+
+def fat_line(s, color, a, b, r):
+    """A line of half-width r with round ends."""
+    d = math.hypot(b[0] - a[0], b[1] - a[1])
+    if d > 0:
+        nx, ny = -(b[1] - a[1]) / d * r, (b[0] - a[0]) / d * r
+        pygame.draw.polygon(s, color, [(a[0] + nx, a[1] + ny), (b[0] + nx, b[1] + ny),
+                                       (b[0] - nx, b[1] - ny), (a[0] - nx, a[1] - ny)])
+    pygame.draw.circle(s, color, a, r)
+    pygame.draw.circle(s, color, b, r)
+
+
+def soften(s, amount):
+    """Blur by scaling down and up again (works in any pygame version)."""
+    w, h = s.get_size()
+    small = pygame.transform.smoothscale(s, (max(1, round(w / amount)), max(1, round(h / amount))))
+    return pygame.transform.smoothscale(small, (w, h))
+
+
+def draw_paintbrush(s, tip, length, color, angle):
+    """A chunky paintbrush whose bristles end at tip; the handle points along angle."""
+    ca, sa = math.cos(angle), math.sin(angle)
+    u = length / 100
+
+    def shape(profile, col, edge):
+        side = [(t, w) for t, w in profile] + [(t, -w) for t, w in reversed(profile)]
+        pts = [(tip[0] + (t * ca - w * sa) * u, tip[1] + (t * sa + w * ca) * u) for t, w in side]
+        fat_polygon(s, edge, pts, 3.2 * u)
+        fat_polygon(s, col, pts, 0.8 * u)
+
+    def shine(t0, t1, w, col):
+        a, b = [(tip[0] + (t * ca - w * sa) * u, tip[1] + (t * sa + w * ca) * u) for t in (t0, t1)]
+        fat_line(s, col, a, b, 1.5 * u)
+
+    shape([(48, 6), (58, 7.5), (72, 6), (96, 3)], (255, 178, 54), (158, 92, 22))
+    shine(56, 80, -3, (255, 222, 150))
+    shape([(3, 0.5), (10, 5), (18, 9), (26, 11), (34, 10)], color, darker(color))
+    shine(17, 28, -5, lighter(color, 0.6))
+    shape([(35, 9), (48, 6.5)], (198, 206, 218), (92, 100, 116))
+
+
+def make_wood(w, h, seed):
+    """A birch plank with the grain running along its longer side."""
+    if h > w:
+        return pygame.transform.rotate(make_wood(h, w, seed), 90)
+    s = pygame.Surface((w, h))
+    s.fill(BIRCH)
+    rnd = random.Random(seed)
+    u = h / 100
+    knots = [(rnd.uniform(0.1, 0.9) * w, rnd.uniform(0.1, 0.9) * h) for _ in range(max(1, round(w / h / 5)))]
+    waves = [(rnd.uniform(3, 8), rnd.uniform(1.0, 2.5) * u, rnd.uniform(0, 6)) for _ in range(3)]
+    n = 34
+    step = max(4, round(8 * u))
+    for i in range(n):
+        y0 = (i + rnd.uniform(-0.3, 0.3)) * h / n
+        col = tuple(round(a + (b - a) * rnd.uniform(0.05, 0.26)) for a, b in zip(BIRCH, BIRCH_DARK))
+        if i % 5 == 0:
+            col = lighter(BIRCH, 0.3)
+        pts = []
+        for x in range(-step, w + 2 * step, step):
+            y = y0 + sum(a * math.sin(x / w * f * 2 * math.pi + p) for f, a, p in waves)
+            for kx, ky in knots:  # the grain flows around knots
+                near = math.exp(-((x - kx) / (26 * u)) ** 2 - ((y0 - ky) / (18 * u)) ** 2)
+                y += (9 * u if y0 > ky else -9 * u) * near
+            pts.append((x, y))
+        pygame.draw.lines(s, col, False, pts, max(1, round(rnd.uniform(0.6, 1.8) * u)))
+    return s
 
 
 # ----------------------------------------------------------------- drawing
@@ -600,50 +690,71 @@ def draw_dashed_rect(s, color, rect, dash, width):
 
 def render_note(i, size, font=None):
     """A smiling quaver in note i's colour, with its name underneath when a font is given."""
-    S = size * 2
+    k = 3
+    S = size * k
     s = pygame.Surface((S, S), pygame.SRCALPHA)
     u = S / 100
     color = SOLFA[i][1]
     dark = darker(color)
-    ow = max(2, round(2.6 * u))
 
     def P(x, y):
         return (x * u, y * u)
 
-    # Stem and flag first, so the head sits on top.
-    stem = pygame.Rect(round(56 * u), round(8 * u), round(8 * u), round(56 * u))
-    pygame.draw.rect(s, dark, stem.inflate(ow * 2, ow * 2), border_radius=round(3 * u))
-    pygame.draw.rect(s, color, stem, border_radius=round(3 * u))
-    flag = [P(60, 8), P(78, 18), P(88, 34), P(84, 50), P(80, 36), P(70, 28), P(62, 26)]
-    pygame.draw.polygon(s, color, flag)
-    pygame.draw.polygon(s, dark, flag, ow)
-    head = pygame.Surface((round(52 * u), round(38 * u)), pygame.SRCALPHA)
-    pygame.draw.ellipse(head, color, head.get_rect())
-    pygame.draw.ellipse(head, dark, head.get_rect(), ow)
-    head = pygame.transform.rotate(head, 20)
-    s.blit(head, head.get_rect(center=P(40, 66)))
+    def curve(a, b, c, d, n=16):
+        """Points along a Bezier curve."""
+        pts = []
+        for j in range(n + 1):
+            t = j / n
+            w = ((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3)
+            pts.append(P(*(sum(q * v[axis] for q, v in zip(w, (a, b, c, d))) for axis in (0, 1))))
+        return pts
+
+    ca, sa = math.cos(-0.35), math.sin(-0.35)
+    head = []
+    for j in range(48):
+        x, y = 25 * math.cos(j * math.pi / 24), 19.5 * math.sin(j * math.pi / 24)
+        head.append(P(37 + x * ca - y * sa, 63 + x * sa + y * ca))
+    flag = (curve((59, 11), (62, 29), (90, 30), (80, 57))
+            + curve((80, 57), (82, 43), (70, 39), (59, 36)))
+
+    # Every part in the outline colour first, then every part in the note's own
+    # colour: the parts melt into one shape with a single outline round it.
+    for col, grow in ((dark, 2.8), (color, 0)):
+        fat_polygon(s, col, head, (1 + grow) * u)
+        fat_line(s, col, P(58.5, 11), P(58.5, 58), (4.2 + grow) * u)
+        fat_polygon(s, col, flag, (1.6 + grow) * u)
+    shine = lighter(color, 0.6)
+    gleam = curve((19, 63), (20, 54), (26, 50), (33, 48.5))
+    for a, b in zip(gleam, gleam[1:]):
+        fat_line(s, shine, a, b, 1.7 * u)
+    fat_line(s, shine, P(57.3, 14), P(57.3, 34), 1.1 * u)
+
     feature = WHITE if luma(color) < 90 else INK
-    for dx in (-7, 7):
-        pygame.draw.circle(s, feature, P(40 + dx, 62 - dx * 0.35), 3.4 * u)
-    pygame.draw.arc(s, feature, pygame.Rect(round(31 * u), round(62 * u), round(18 * u), round(12 * u)),
-                    math.pi + 0.5, 2 * math.pi - 0.1, max(2, round(2.4 * u)))
+    for x in (30, 46):
+        pygame.draw.circle(s, feature, P(x, 61), 3.5 * u)
+        pygame.draw.circle(s, WHITE if feature == INK else color, P(x - 1.1, 59.8), 1.1 * u)
+    smile = curve((32, 68), (35, 74.5), (41, 74.5), (44, 68))
+    for a, b in zip(smile, smile[1:]):
+        fat_line(s, feature, a, b, 1.3 * u)
     if font is not None:
         label = font.render(SOLFA[i][0], True, dark)
-        k = (14 * u) / label.get_height()
-        label = pygame.transform.smoothscale(label, (round(label.get_width() * k), round(14 * u)))
-        s.blit(label, label.get_rect(center=P(40, 92)))
+        h = round(12.5 * u)
+        label = pygame.transform.smoothscale(label, (round(label.get_width() * h / label.get_height()), h))
+        s.blit(label, label.get_rect(center=P(37, 93.7)))
     return smooth_down(s, (size, size))
 
 
 def make_icon(size):
     s = pygame.Surface((size, size), pygame.SRCALPHA)
-    pygame.draw.rect(s, (255, 250, 235), s.get_rect(), border_radius=size // 6)
+    pygame.draw.rect(s, BIRCH_DARK, s.get_rect(), border_radius=size // 5)
+    pygame.draw.rect(s, BIRCH, s.get_rect().inflate(-size // 32, -size // 32), border_radius=size // 6)
+    pygame.draw.rect(s, (255, 250, 235), s.get_rect().inflate(-size // 7, -size // 7), border_radius=size // 8)
     cx, cy = size / 2, size * 0.62
-    band = size * 0.05
+    band = size * 0.045
     for i, col in enumerate(RAINBOW):
-        pygame.draw.circle(s, col, (cx, cy), size * 0.44 - i * band,
+        pygame.draw.circle(s, col, (cx, cy), size * 0.4 - i * band,
                            draw_top_left=True, draw_top_right=True)
-    pygame.draw.circle(s, (255, 250, 235), (cx, cy), size * 0.44 - 7 * band,
+    pygame.draw.circle(s, (255, 250, 235), (cx, cy), size * 0.4 - 7 * band,
                        draw_top_left=True, draw_top_right=True)
     train = make_train_sprite(round(size * 0.6))
     s.blit(train, train.get_rect(center=(cx, size * 0.74)))
@@ -935,7 +1046,7 @@ class App:
         self.color_i = 0
         self.size_i = 1
         self.stamp_i = 0
-        self.bounces = {}     # toolbar button name -> time it was last bounced
+        self.bounces = {}     # tool name or stamp number -> time it was last bounced
         self.notes = []       # musical notes: dict(pos (canvas-local), i, size, played)
         self.note_i = 0       # which note of the scale the next tap adds
         self.note_under = None  # note the pointer is on while dragging, so it plays once
@@ -987,6 +1098,10 @@ class App:
 
         self.stamp_cache = {}
         self.ui_cache = {}
+        self.lift = {}        # button -> how raised it is, 0 (flat) to 1 (picked)
+        self.last_button = {}  # button -> cache key of the picture it last showed
+        self.build_until = 0.0
+        self.frame = self._make_frame()
         self.puff_cache = {}
         self.puff = self._make_puff()
         self.font = pygame.font.Font(None, max(26, self.H // 30))
@@ -1024,7 +1139,9 @@ class App:
         spacing = W / len(PALETTE)
         cy = H - self.BAR_H / 2
         self.swatch_r = min(self.BAR_H * 0.3, spacing * 0.36)
-        self.swatches = [(spacing * (i + 0.5), cy) for i in range(len(PALETTE))]
+        # Drawn a touch in from the ends, so the first and last fit inside the tray.
+        m = 10 * S
+        self.swatches = [(m + (W - 2 * m) * (i + 0.5) / len(PALETTE), cy) for i in range(len(PALETTE))]
         self.swatch_spacing = spacing
 
     @property
@@ -1080,6 +1197,7 @@ class App:
             elif e.button == 3:
                 if self.tool == "stamp":
                     self.stamp_i = (self.stamp_i + 1) % len(self.stamps)
+                self.bounces[self.stamp_i] = self.now
                 self.tool = "stamp"
                 self.sounds.play("click")
         elif t == pygame.MOUSEBUTTONUP:
@@ -1198,6 +1316,8 @@ class App:
     def click_ui(self, pos):
         for name, rect in self.tool_buttons:
             if rect.collidepoint(pos):
+                if name in ("clear", "undo"):
+                    self.bounces[name] = self.now
                 if name == "clear":
                     self.clear()
                 elif name == "undo":
@@ -1214,6 +1334,7 @@ class App:
                     self.sounds.play("click")
                 else:
                     self.tool = name
+                    self.bounces[name] = self.now
                     if name == "music":
                         self.sounds.solfa(self.note_i)
                     else:
@@ -1224,6 +1345,7 @@ class App:
             if rect.collidepoint(pos):
                 self.tool = "stamp"
                 self.stamp_i = i
+                self.bounces[i] = self.now
                 self.sounds.play("stamp_" + self.stamps[i])
                 return
         if pos[1] > self.H - self.BAR_H:
@@ -2092,6 +2214,7 @@ class App:
             self.commit_text()
             self.text_drag = None
         self.update_trains(dt)
+        self.update_lift(dt)
         # Holding a volume key keeps changing the volume, like on the desktop.
         held = self.pressed & {KEY_VOLUME_UP, KEY_VOLUME_DOWN}
         if held and self.now >= self.volume_repeat_at:
@@ -2188,6 +2311,8 @@ class App:
         self.draw_splash()
         scr.set_clip(None)
 
+        self.draw_frame()
+        self.build_until = time.perf_counter() + 0.005
         self.draw_toolbar()
         self.draw_stampbar()
         self.draw_palette()
@@ -2208,238 +2333,404 @@ class App:
         return s
 
     def _make_splash(self):
-        big = pygame.font.Font(None, max(80, self.H // 5))
-        letters = [big.render(ch, True, RAINBOW[i % len(RAINBOW)]) for i, ch in
-                   enumerate("Euan Paint")]
-        shadows = [big.render(ch, True, darker(RAINBOW[i % len(RAINBOW)], 0.45)) for i, ch in
-                   enumerate("Euan Paint")]
-        w = sum(l.get_width() for l in letters) + round(10 * self.S)
-        h = max(l.get_height() for l in letters) + round(20 * self.S)
-        title = pygame.Surface((w, h), pygame.SRCALPHA)
-        x = 0
-        for i, (l, sh) in enumerate(zip(letters, shadows)):
-            y = round((math.sin(i * 0.9) * 8 + 5) * self.S)
-            title.blit(sh, (x + round(5 * self.S), y + round(5 * self.S)))
-            title.blit(l, (x, y))
-            x += l.get_width()
+        """Fat bubble letters for the title, and the grown-ups' hint.
+
+        Each letter is (its white border and shadow, the letter itself, its width).
+        """
+        size = max(80, self.H // 4)
+        font = pygame.font.Font(None, size * 2)  # drawn at 2x, then scaled down smooth
+        ow = round(font.get_height() * 0.05)
+        letters = []
+        for i, ch in enumerate("Euan Paint"):
+            col = RAINBOW[i % len(RAINBOW)]
+            w, h = font.size(ch)
+            box = (w + 6 * ow, h + 6 * ow)
+
+            def fatten(dest, color, r, dy=0):
+                stencil = font.render(ch, True, color)
+                for a in range(48):
+                    a *= math.pi / 24
+                    dest.blit(stencil, (round(3 * ow + r * math.cos(a)), round(3 * ow + dy + r * math.sin(a))))
+                dest.blit(stencil, (3 * ow, 3 * ow + dy))
+
+            back = pygame.Surface(box, pygame.SRCALPHA)
+            fatten(back, BIRCH_DARK, 1.7 * ow, ow)
+            fatten(back, BIRCH, 1.7 * ow)
+            front = pygame.Surface(box, pygame.SRCALPHA)
+            fatten(front, darker(col, 0.62), 0.4 * ow, 0.35 * ow)
+            fatten(front, col, 0.4 * ow)
+            half = (box[0] // 2, box[1] // 2)
+            letters.append((smooth_down(back, half), smooth_down(front, half), round((w + 1.3 * ow) / 2)))
         hint = self.font.render("Grown-ups: hold Ctrl + Shift + Q for 3 seconds to exit",
                                 True, (120, 120, 130))
-        return title, hint
+        return letters, hint
 
     def draw_splash(self):
+        """The title drops in letter by letter, sits for a moment, then hops away."""
         t = self.now
         if t > 6:
             return
-        title, hint = self.splash
-        cr = self.canvas_rect
-        title.set_alpha(round(255 * max(0.0, min(1.0, 3.5 - t))))
+        letters, hint = self.splash
+        cr, S = self.canvas_rect, self.S
+        x = cr.centerx - sum(w for *_, w in letters) / 2
+        places = []
+        for i, (back, front, w) in enumerate(letters):
+            inn = min(1.0, max(0.0, (t - 0.1 - i * 0.06) / 0.45))
+            out = max(0.0, (t - 2.8 - i * 0.05) / 0.45)
+            y = cr.centery - cr.h * 0.08 + math.sin(i * 0.9) * 10 * S
+            y -= (1 - ease_out_back(inn)) * cr.h * 0.7
+            y += (out * out * 1.6 - out * 0.5) * cr.h * 0.7
+            if inn > 0 and y - back.get_height() < cr.bottom:
+                places.append((back, front, back.get_rect(center=(x + w / 2, y))))
+            x += w
+        for layer in (0, 1):  # all the borders first, so none covers a neighbour
+            for place in places:
+                self.screen.blit(place[layer], place[2])
         hint.set_alpha(round(255 * max(0.0, min(1.0, 6 - t))))
-        self.screen.blit(title, title.get_rect(center=(cr.centerx, cr.centery - cr.h * 0.08)))
-        self.screen.blit(hint, hint.get_rect(midbottom=(cr.centerx, cr.bottom - 16 * self.S)))
+        self.screen.blit(hint, hint.get_rect(midbottom=(cr.centerx, cr.bottom - 24 * S)))
 
-    def button(self, rect, selected, base=(255, 255, 255)):
-        key = ("button", rect.size, selected, base)
+    def _make_frame(self):
+        """The paintbox: wooden strips with painted trays let into them, and their
+        shadow on the paper. Returns [(surface, position)], drawn over the page."""
+        S, W, H, cr = self.S, self.W, self.H, self.canvas_rect
+        avail = H - self.BAR_H
+        right = W - cr.right
+        pieces = [(make_wood(cr.x, avail, 3), (0, 0)), (make_wood(right, avail, 8), (cr.right, 0)),
+                  (make_wood(W, self.BAR_H, 5), (0, avail))]
+        lip = max(2, round(3 * S))
+        for (s, _), edge in zip(pieces, ("left", "right", "top")):
+            # A light line along the edge next to the paper.
+            r = pygame.Rect(0, 0, s.get_width() if edge == "top" else lip,
+                            lip if edge == "top" else s.get_height())
+            if edge == "left":
+                r.right = s.get_width()
+            pygame.draw.rect(s, lighter(BIRCH, 0.55), r)
+        m = round(7 * S)
+        trays = [(pieces[0][0], pygame.Rect(m, m, self.TOOL_W - 2 * m, avail - m), TRAY),
+                 (pieces[1][0], pygame.Rect(right - self.TOOL_W + m, m, self.TOOL_W - 2 * m, avail - m), TRAY),
+                 (pieces[2][0], pygame.Rect(m, m + lip, W - 2 * m, self.BAR_H - 2 * m - lip), TRAY)]
+        if self.christmas:
+            trays.append((pieces[1][0], pygame.Rect(m, m, self.TOOL_W - 2 * m, avail - m), CHRISTMAS_TRAY))
+        for s, r, col in trays:
+            self._carve_tray(s, r, col)
+        pieces = [(s.convert(self.screen), pos) for s, pos in pieces]
+
+        # Soft shadow on the paper, and wood filling its two bottom corners.
+        d = round(14 * S)
+        for x, w, flip in ((cr.x, d, False), (cr.right - d, d, True)):
+            s = pygame.Surface((w, cr.h), pygame.SRCALPHA)
+            for i in range(d):
+                a = round(70 * (1 - i / d) ** 2)
+                pygame.draw.line(s, (90, 60, 30, a), (w - 1 - i if flip else i, 0), (w - 1 - i if flip else i, cr.h))
+            pieces.append((s, (x, 0)))
+        s = pygame.Surface((cr.w, d), pygame.SRCALPHA)
+        for i in range(d):
+            pygame.draw.line(s, (90, 60, 30, round(50 * (1 - i / d) ** 2)), (0, d - 1 - i), (cr.w, d - 1 - i))
+        pieces.append((s, (cr.x, cr.bottom - d)))
+        c = round(30 * S)
+        big = pygame.Surface((c * 3, c * 3), pygame.SRCALPHA)
+        big.fill(BIRCH)
+        pygame.draw.circle(big, lighter(BIRCH, 0.55), (c * 3, 0), c * 3)
+        pygame.draw.circle(big, (0, 0, 0, 0), (c * 3, 0), c * 3 - lip * 3)
+        corner = smooth_down(big, (c, c))
+        pieces.append((corner, (cr.x, cr.bottom - c)))
+        pieces.append((pygame.transform.flip(corner, True, False), (cr.right - c, cr.bottom - c)))
+        return pieces
+
+    def _carve_tray(self, s, rect, color):
+        """Paint a sunken, round-cornered tray into a plank."""
+        S = self.S
+        k = 2
+        w, h = rect.w * k, rect.h * k
+        radius = round(26 * S * k)
+        big = pygame.Surface((w, h), pygame.SRCALPHA)
+        full = big.get_rect()
+        pygame.draw.rect(big, BIRCH_DARK, full, border_radius=radius)
+        pygame.draw.rect(big, lighter(BIRCH, 0.6), full.move(0, round(3 * S * k)).clip(full), border_radius=radius)
+        inner = full.inflate(-round(5 * S * k), -round(5 * S * k))
+        steps = max(4, round(8 * S))
+        for i in range(steps):  # shaded at the top and sides, as if lit from above
+            f = 0.72 + 0.28 * ((i + 1) / steps) ** 0.6
+            r = inner.inflate(-i * k, 0)
+            r.y, r.h = inner.y + i * k, inner.h - i * k
+            pygame.draw.rect(big, darker(color, f), r, border_radius=max(1, radius - round(3 * S * k)))
+        s.blit(smooth_down(big, rect.size), rect)
+
+    def draw_frame(self):
+        for surf, pos in self.frame:
+            self.screen.blit(surf, pos)
+
+    def pick_color(self):
+        """The current colour, or something that shows up when that is white."""
+        return (150, 146, 160) if self.color == WHITE else self.color
+
+    def block(self, size, shape, base, picked):
+        """An empty button with its shadow: square blocks for tools, round for actions."""
+        ring = self.pick_color() if picked else None
+        key = ("block", size, shape, base, ring)
         img = self.ui_cache.get(key)
         if img is None:
-            k = 3 * self.S  # draw at 3x, then scale down for smooth corners
-            shadow = 5 * self.S
-            w, h = rect.w, rect.h + math.ceil(shadow)
-            big = pygame.Surface((round(w * 3), round(h * 3)), pygame.SRCALPHA)
-            face = pygame.Rect(0, 0, rect.w * 3, rect.h * 3)
-            radius = round(18 * k)
-            pygame.draw.rect(big, darker(base, 0.75), face.move(0, round(shadow * 3)), border_radius=radius)
-            pygame.draw.rect(big, (255, 246, 190) if selected else base, face, border_radius=radius)
-            pygame.draw.rect(big, (255, 190, 0) if selected else (200, 200, 210), face,
-                             round((6 if selected else 3) * k), border_radius=radius)
-            img = self.ui_cache[key] = smooth_down(big, (w, h))
-        self.screen.blit(img, rect.topleft)
+            k = 2
+            pad, b = round(size * 0.32) * k, size * k
+            big = pygame.Surface((b + 2 * pad, b + 2 * pad), pygame.SRCALPHA)
+            face = pygame.Rect(pad, pad, b, b)
+            depth = round(b * 0.07)
+            radius = b // 2 if shape == "round" else round(b * 0.24)
+            shadow = pygame.Surface(big.get_size(), pygame.SRCALPHA)
+            shadow.fill((20, 50, 70, 0))
+            pygame.draw.rect(shadow, (20, 50, 70, 130 if picked else 95),
+                             face.move(0, round(depth * (2.4 if picked else 2))), border_radius=radius)
+            big.blit(soften(shadow, max(2, b * 0.06)), (0, 0))
+            side = BLOCK_SIDE if base == BLOCK and not ring else darker(ring or base, 0.72)
+            pygame.draw.rect(big, side, face.move(0, depth), border_radius=radius)
+            pygame.draw.rect(big, ring or lighter(base, 0.45), face, border_radius=radius)
+            if ring:
+                m = round(b * 0.075)
+                pygame.draw.rect(big, BLOCK, face.inflate(-2 * m, -2 * m), border_radius=radius - m)
+            else:
+                m = max(1, round(b * 0.025))
+                pygame.draw.rect(big, base, pygame.Rect(face.x + m, face.y + m, b - 2 * m, b - m),
+                                 border_radius=max(1, radius - m))
+            side = big.get_width() // k
+            img = self.ui_cache[key] = smooth_down(big, (side, side))
+        return img
+
+    def draw_button(self, key, rect, picked, icon, base=BLOCK, shape="square"):
+        """Draw a block with an icon. icon is (cache key, function(size) -> surface).
+
+        Each one is built a bit oversized and kept, then scaled to however raised it is.
+        """
+        scale = 1.2
+        size = rect.w * BLOCK_SCALE
+        b = round(size * scale)
+        name = ("button", icon[0], b, picked, self.pick_color() if picked else None)
+        master = self.ui_cache.get(name)
+        if master is None and time.perf_counter() > self.build_until and key in self.last_button:
+            # Changing colour repaints most icons. Doing a few per frame keeps the
+            # pointer moving smoothly; the rest wear the old colour for a moment.
+            name = self.last_button[key]
+            master = self.ui_cache.get(name)
+        if master is None:
+            if len(self.ui_cache) > 500:
+                # Drop old pictures, but keep the ones on screen right now.
+                keep = set(self.last_button.values())
+                self.ui_cache = {n: img for n, img in self.ui_cache.items() if n in keep}
+            master = self.block(b, shape, base, picked).copy()
+            art = icon[1](b)
+            master.blit(art, art.get_rect(center=master.get_rect().center))
+            self.ui_cache[name] = master = master.premul_alpha()
+        self.last_button[key] = name
+        k = 1 + (PICKED_SCALE - 1) * self.lift.get(key, 0.0)
+        t = self.now - self.bounces.get(key, -10.0)
+        if t < BOUNCE_SECONDS:
+            # Pushed in, then a springy "boing" back out.
+            k *= 1 + 0.2 * math.sin(2.4 * math.pi * t / BOUNCE_SECONDS - 0.6) * (1 - t / BOUNCE_SECONDS)
+        side = round(master.get_width() / scale * k)
+        small = self.ui_cache.get((name, side))
+        if small is None:
+            small = self.ui_cache[name, side] = pygame.transform.smoothscale(master, (side, side))
+        self.screen.blit(small, small.get_rect(center=rect.center), special_flags=pygame.BLEND_PREMULTIPLIED)
+
+    def update_lift(self, dt):
+        """Raise the picked tool or stamp, and nudge up whatever the pointer is over."""
+        over = None if self.drawing else self.mouse
+        for key, rect in self.tool_buttons + self.stamp_buttons:
+            picked = key == self.tool or (self.tool == "stamp" and key == self.stamp_i)
+            goal = 1.0 if picked else 0.5 if over and rect.collidepoint(over) else 0.0
+            now = self.lift.get(key, 0.0)
+            step = dt * 8
+            self.lift[key] = min(goal, now + step) if goal > now else max(goal, now - step)
 
     def tool_icon(self, name, s):
         """A toolbar icon, drawn at 3x and scaled down so its edges are smooth."""
-        key = ("icon", name, s, self.color, self.size_i)
-        img = self.ui_cache.get(key)
-        if img is None:
-            big = pygame.Surface((s * 3, s * 3), pygame.SRCALPHA)
-            self.draw_tool_icon(big, name, s * 1.5, s * 1.5, s * 3, 3 * self.S)
-            img = self.ui_cache[key] = smooth_down(big, (s, s))
-        return img
+        big = pygame.Surface((s * 3, s * 3), pygame.SRCALPHA)
+        self.draw_tool_icon(big, name, s * 1.5, s * 1.5, s * 3)
+        return smooth_down(big, (s, s))
 
     def draw_toolbar(self):
-        scr = self.screen
-        pygame.draw.rect(scr, (255, 232, 170), (0, 0, self.TOOL_W, self.H - self.BAR_H))
-        for name, r in self.tool_buttons:
-            base = (255, 215, 215) if name == "clear" else WHITE
-            t = self.now - self.bounces.get(name, -10.0)
-            if t < BOUNCE_SECONDS:
-                # A quick springy "boing": swell up, then settle back.
-                k = 1 + 0.28 * math.sin(math.pi * t / BOUNCE_SECONDS) * (1 - t / BOUNCE_SECONDS)
-                face = pygame.Surface((r.w, r.h + math.ceil(5 * self.S)), pygame.SRCALPHA)
-                saved, self.screen = self.screen, face
-                self.button(r.move(-r.x, -r.y), name == self.tool, base)
-                self.screen = saved
-                face.blit(self.tool_icon(name, r.w), (0, 0))
-                w, h = face.get_size()
-                big = pygame.transform.smoothscale(face, (round(w * k), round(h * k)))
-                scr.blit(big, big.get_rect(center=(r.centerx, r.y + h / 2)))
-                continue
-            self.button(r, name == self.tool, base)
-            scr.blit(self.tool_icon(name, r.w), r.topleft)
+        # The picked one goes last, so it sits on top of its neighbours.
+        for name, r in sorted(self.tool_buttons, key=lambda b: b[0] == self.tool):
+            icon = ((name, self.color if name in COLORED_TOOLS else None, self.size_i if name == "size" else 0),
+                    lambda s, name=name: self.tool_icon(name, s))
+            self.draw_button(name, r, name == self.tool, icon, ACTIONS.get(name, BLOCK),
+                             "round" if name in ACTIONS else "square")
 
-    def draw_tool_icon(self, scr, name, cx, cy, s, k):
-        """Draw one toolbar icon centred on (cx, cy) in a box s wide; k scales fixed line widths."""
-        def lw(n):
-            return max(1, round(n * k))
+    def draw_tool_icon(self, scr, name, cx, cy, s):
+        """Draw one toolbar icon centred on (cx, cy) in a box s wide."""
+        u = s / 100
+
+        def P(x, y):
+            return (cx + x * u, cy + y * u)
+
+        def shape(col, pts, edge=None, r=3.0):
+            """Rounded shape with an outline, in hundredths of the icon."""
+            pts = [P(*p) for p in pts]
+            fat_polygon(scr, edge or darker(col), pts, (r + 2.4) * u)
+            fat_polygon(scr, col, pts, r * u)
 
         if name == "brush":
-            pygame.draw.line(scr, (150, 95, 50), (cx + s * 0.3, cy - s * 0.3),
-                             (cx - s * 0.02, cy + s * 0.02), max(lw(4), round(s * 0.12)))
-            pygame.draw.line(scr, (175, 175, 185), (cx, cy), (cx - s * 0.12, cy + s * 0.12),
-                             max(lw(5), round(s * 0.15)))
-            pygame.draw.circle(scr, self.color, (cx - s * 0.18, cy + s * 0.18), s * 0.14)
-            pygame.draw.circle(scr, darker(self.color), (cx - s * 0.18, cy + s * 0.18),
-                               s * 0.14, lw(3))
+            draw_paintbrush(scr, P(-31, 31), 88 * u, self.color, -math.pi / 4)
         elif name == "rainbow":
-            band = s * 0.036
-            c = (cx, cy + s * 0.08)
+            band = 4.2 * u
+            c = P(0, 14)
             for i, col in enumerate(RAINBOW):
-                pygame.draw.circle(scr, col, c, s * 0.4 - i * band,
-                                   draw_top_left=True, draw_top_right=True)
-            pygame.draw.circle(scr, (0, 0, 0, 0), c,
-                               s * 0.4 - 7 * band, draw_top_left=True, draw_top_right=True)
-            star = self.stamp_surface("star", GOLD, round(s * 0.46))
-            scr.blit(star, star.get_rect(center=(cx, cy + s * 0.2)))
+                pygame.draw.circle(scr, col, c, 41 * u - i * band, draw_top_left=True, draw_top_right=True)
+            pygame.draw.circle(scr, (0, 0, 0, 0), c, 41 * u - 7 * band, draw_top_left=True, draw_top_right=True)
+            star = self.stamp_surface("star", GOLD, round(46 * u))
+            scr.blit(star, star.get_rect(center=P(0, 16)))
         elif name == "railway":
             n = 13
-            pts = [(cx - s * 0.4 + i * s * 0.8 / (n - 1),
-                    cy + s * 0.2 - s * 0.07 * math.sin(i / (n - 1) * math.pi)) for i in range(n)]
+            pts = [P(-37 + i * 74 / (n - 1), 21 - 6 * math.sin(i / (n - 1) * math.pi)) for i in range(n)]
             heads = []
             for i in range(n):
                 a, b = pts[max(0, i - 1)], pts[min(n - 1, i + 1)]
                 d = math.hypot(b[0] - a[0], b[1] - a[1])
                 heads.append(((b[0] - a[0]) / d, (b[1] - a[1]) / d))
-            draw_track(scr, [pts[i] for i in range(n)], heads, s * 0.16)
-            icon = self.sprite("engine", None, round(s * 0.42), False)
-            scr.blit(icon, icon.get_rect(midbottom=(cx - s * 0.12, cy + s * 0.12)))
-            car = self.sprite("car", RAINBOW[4], round(s * 0.36), False)
-            scr.blit(car, car.get_rect(midbottom=(cx + s * 0.25, cy + s * 0.1)))
+            draw_track(scr, pts, heads, 14 * u)
+            icon = self.sprite("engine", None, round(62 * u), False)
+            scr.blit(icon, icon.get_rect(midbottom=P(0, 17)))
         elif name == "glitter":
-            spin = 0.0
-            for dx, dy, rr, col in ((-0.12, -0.1, 0.24, self.color), (0.2, 0.16, 0.15, GOLD),
-                                    (0.2, -0.24, 0.09, GOLD), (-0.22, 0.26, 0.1, GOLD)):
-                c = (cx + s * dx, cy + s * dy)
-                draw_sparkle(scr, INK, c, s * rr + lw(3), spin)
-                draw_sparkle(scr, col, c, s * rr, spin)
+            for dx, dy, r, col in ((-9, 4, 31, self.color), (24, -22, 16, GOLD), (24, 25, 12, GOLD)):
+                pts = []
+                for i in range(8):
+                    a, rr = i * math.pi / 4, r if i % 2 == 0 else r * 0.36
+                    pts.append((dx + rr * math.cos(a), dy + rr * math.sin(a)))
+                shape(col, pts, r=1.2)
         elif name == "text":
-            font = pygame.font.Font(None, round(s * 0.7))
+            font = pygame.font.Font(None, round(80 * u))
             letter = render_letter(font, "A", self.color)
-            scr.blit(letter, letter.get_rect(center=(cx - s * 0.06, cy + s * 0.04)))
-            bar = pygame.Rect(0, 0, max(lw(3), round(s * 0.05)), round(s * 0.42))
-            bar.center = (cx + s * 0.28, cy)
-            pygame.draw.rect(scr, INK, bar, border_radius=bar.w // 2)
+            scr.blit(letter, letter.get_rect(center=P(-8, 3)))
+            fat_line(scr, INK, P(29, -20), P(29, 20), 2.6 * u)
         elif name == "bucket":
-            body = [(cx - s * 0.26, cy - s * 0.12), (cx + s * 0.14, cy - s * 0.12),
-                    (cx + s * 0.08, cy + s * 0.3), (cx - s * 0.2, cy + s * 0.3)]
-            pygame.draw.polygon(scr, (150, 165, 185), body)
-            pygame.draw.polygon(scr, (60, 65, 75), body, lw(3))
-            handle = pygame.Rect(0, 0, s * 0.4, s * 0.36)
-            handle.midbottom = (cx - s * 0.06, cy - s * 0.04)
-            pygame.draw.arc(scr, (60, 65, 75), handle, 0, math.pi, lw(3))
-            spill = [(cx + s * 0.14, cy - s * 0.14), (cx + s * 0.3, cy + s * 0.05),
-                     (cx + s * 0.3, cy + s * 0.2), (cx + s * 0.2, cy + s * 0.05)]
-            paint = (cx - s * 0.26, cy - s * 0.2, s * 0.4, s * 0.12)
-            pygame.draw.ellipse(scr, self.color, paint)
-            pygame.draw.polygon(scr, self.color, spill)
-            pygame.draw.circle(scr, self.color, (cx + s * 0.3, cy + s * 0.27), s * 0.06)
-            pygame.draw.ellipse(scr, darker(self.color), paint, lw(2))
-            pygame.draw.circle(scr, darker(self.color), (cx + s * 0.3, cy + s * 0.27),
-                               s * 0.06, lw(2))
+            steel, edge = (188, 200, 216), (78, 88, 108)
+            ring = pygame.Rect(0, 0, 58 * u, 62 * u)
+            ring.center = P(0, -12)
+            pygame.draw.arc(scr, edge, ring, 0, math.pi, round(4.5 * u))
+            shape(steel, [(-27, -10), (27, -10), (20, 30), (-20, 30)], edge, 2.0)
+            fat_line(scr, lighter(steel, 0.7), P(-17, 4), P(-14, 25), 2.4 * u)
+            # Paint brimming over and running down the front.
+            runs = ((-9, 8), (4, 21), (17, 3))
+            col, dark = self.color, darker(self.color)
+            rim = pygame.Rect(0, 0, 62 * u, 18 * u)
+            rim.center = P(0, -11)
+            for c, grow in ((dark, 2.4), (col, 0)):
+                pygame.draw.ellipse(scr, c, rim.inflate(2 * grow * u, 2 * grow * u))
+                for x, y in runs:
+                    fat_line(scr, c, P(x, -8), P(x, y), (5.2 + grow) * u)
+            pygame.draw.ellipse(scr, col, rim)
+            fat_line(scr, lighter(col, 0.6), P(-17, -13), P(-4, -15), 1.8 * u)
         elif name == "eraser":
-            pts = rotated_rect_points(cx, cy, s * 0.6, s * 0.3, -0.6)
-            pygame.draw.polygon(scr, (255, 150, 175), pts)
-            pygame.draw.polygon(scr, (150, 60, 90), pts, lw(3))
-            tip = rotated_rect_points(cx - s * 0.18 * math.cos(0.6),
-                                      cy + s * 0.18 * math.sin(0.6), s * 0.24, s * 0.3, -0.6)
-            pygame.draw.polygon(scr, (120, 160, 255), tip)
-            pygame.draw.polygon(scr, (40, 70, 160), tip, lw(3))
+            def box(a, b):
+                ca, sa = math.cos(-0.65), math.sin(-0.65)
+                return [(x * ca - y * sa, x * sa + y * ca) for x, y in ((a, -14), (b, -14), (b, 14), (a, 14))]
+            shape((255, 142, 170), box(-32, 8), (168, 62, 96), 4.0)
+            shape((86, 142, 246), box(-2, 32), (40, 74, 164), 4.0)
+            a, b, *_ = box(4, 27)
+            fat_line(scr, (190, 214, 255), P(a[0] + 3, a[1] + 4), P(b[0] + 3, b[1] + 4), 1.9 * u)
         elif name == "music":
-            for i, dx, dy, k2 in ((0, -0.15, 0.06, 0.62), (5, 0.17, -0.08, 0.5)):
-                note = self.note_surface(i, round(s * k2), label=False)
-                scr.blit(note, note.get_rect(center=(cx + s * dx, cy + s * dy)))
+            for i, x, y, k in ((0, -15, 7, 64), (5, 18, -9, 50)):
+                note = self.note_surface(i, round(k * u), label=False)
+                scr.blit(note, note.get_rect(center=P(x, y)))
         elif name == "size":
-            for i, rad in enumerate((0.06, 0.1, 0.15)):
-                col = self.color if i == self.size_i else (205, 205, 215)
-                p = (cx + (i - 1) * s * 0.28, cy)
-                pygame.draw.circle(scr, col, p, s * rad)
-                pygame.draw.circle(scr, darker(col), p, s * rad, lw(2))
+            for i, (x, r) in enumerate(((-28, 6), (-9, 10), (20, 16))):
+                col = self.color if i == self.size_i else (212, 212, 220)
+                pygame.draw.circle(scr, darker(col, 0.55 if i == self.size_i else 0.82), P(x, 0), (r + 2.4) * u)
+                pygame.draw.circle(scr, col, P(x, 0), r * u)
         elif name == "undo":
-            col, edge = (60, 150, 255), (25, 70, 160)
-            ring = pygame.Rect(0, 0, s * 0.56, s * 0.56)
-            ring.center = (cx + s * 0.04, cy + s * 0.04)
-            for c, w in ((edge, round(s * 0.15)), (col, round(s * 0.1))):
-                pygame.draw.arc(scr, c, ring, -math.pi * 0.75, math.pi * 0.85, w)
-            tip = (ring.centerx + math.cos(math.pi * 0.85) * ring.w / 2,
-                   ring.centery - math.sin(math.pi * 0.85) * ring.h / 2)
-            head = [(tip[0] - s * 0.2, tip[1] - s * 0.02), (tip[0] + s * 0.06, tip[1] - s * 0.2),
-                    (tip[0] + s * 0.08, tip[1] + s * 0.14)]
-            pygame.draw.polygon(scr, col, head)
-            pygame.draw.polygon(scr, edge, head, lw(3))
+            # An arrow curling back to the left.
+            arc = [P(24 * math.cos(a), 4 - 24 * math.sin(a))
+                   for a in (math.radians(-75 + i * 5) for i in range(46))]
+            for a, b in zip(arc, arc[1:]):
+                fat_line(scr, WHITE, a, b, 5 * u)
+            fat_polygon(scr, WHITE, [P(-37, -8), P(-7, -14), P(-24, 12)], 3 * u)
         elif name == "clear":
-            can = [(cx - s * 0.22, cy - s * 0.14), (cx + s * 0.22, cy - s * 0.14),
-                   (cx + s * 0.17, cy + s * 0.32), (cx - s * 0.17, cy + s * 0.32)]
-            pygame.draw.polygon(scr, (130, 140, 155), can)
-            pygame.draw.polygon(scr, (60, 65, 75), can, lw(3))
-            for dx in (-0.08, 0, 0.08):
-                pygame.draw.line(scr, (60, 65, 75), (cx + s * dx, cy - s * 0.06),
-                                 (cx + s * dx * 0.85, cy + s * 0.25), lw(3))
-            lid = pygame.Rect(0, 0, s * 0.56, s * 0.08)
-            lid.center = (cx, cy - s * 0.2)
-            pygame.draw.rect(scr, (130, 140, 155), lid, border_radius=lw(4))
-            pygame.draw.rect(scr, (60, 65, 75), lid, lw(3), border_radius=lw(4))
-            knob = pygame.Rect(0, 0, s * 0.16, s * 0.07)
-            knob.midbottom = lid.midtop
-            pygame.draw.rect(scr, (60, 65, 75), knob, lw(3), border_radius=lw(3))
+            fat_polygon(scr, WHITE, [P(-18, -10), P(18, -10), P(14, 27), P(-14, 27)], 4 * u)
+            for x in (-8, 0, 8):
+                fat_line(scr, ACTIONS["clear"], P(x, 0), P(x * 0.85, 20), 2 * u)
+            fat_line(scr, WHITE, P(-23, -23), P(23, -23), 4 * u)
+            fat_line(scr, WHITE, P(-6, -31), P(6, -31), 3.4 * u)
 
     def draw_stampbar(self):
-        scr = self.screen
-        pygame.draw.rect(scr, (195, 232, 255),
-                         (self.W - self.TOOL_W, 0, self.TOOL_W, self.H - self.BAR_H))
         if self.christmas:
-            self.draw_christmas_column()
-        icon_size = round(self.stamp_size * 0.8)
-        for i, r in self.stamp_buttons:
-            self.button(r, self.tool == "stamp" and i == self.stamp_i)
-            icon = self.stamp_surface(self.stamps[i], self.color, icon_size)
-            scr.blit(icon, icon.get_rect(center=r.center))
+            self.draw_christmas_snow()
+        for i, r in sorted(self.stamp_buttons, key=lambda b: b[0] == self.stamp_i):
+            shape = self.stamps[i]
+            icon = ((shape, self.color), lambda s, shape=shape: self.stamp_surface(shape, self.color, round(s * 0.8)))
+            self.draw_button(i, r, self.tool == "stamp" and i == self.stamp_i, icon)
 
-    def draw_christmas_column(self):
-        """A deep green strip with gently falling snow behind the Christmas stamps."""
+    def draw_christmas_snow(self):
+        """Snow falling gently in the green tray behind the Christmas stamps."""
         S = self.S
-        strip = pygame.Rect(self.W - 2 * self.TOOL_W, 0, self.TOOL_W, self.H - self.BAR_H)
-        pygame.draw.rect(self.screen, (40, 120, 70), strip)
+        m = round(12 * S)
+        strip = pygame.Rect(self.W - 2 * self.TOOL_W + m, m, self.TOOL_W - 2 * m, self.H - self.BAR_H - m)
+        self.screen.set_clip(strip)
         rnd = random.Random(25)
         for _ in range(40):
             x = strip.x + rnd.uniform(0, strip.w)
             speed = rnd.uniform(12, 30) * S
-            y = (rnd.uniform(0, strip.h) + self.now * speed) % strip.h
+            y = strip.y + (rnd.uniform(0, strip.h) + self.now * speed) % strip.h
             x += math.sin(self.now * 0.8 + y * 0.02) * 4 * S
             pygame.draw.circle(self.screen, (235, 245, 255), (x, y), rnd.uniform(1.5, 3.5) * S)
+        self.screen.set_clip(None)
+
+    def paint_pot(self, i, w, h, picked):
+        """A white china pan of wet paint, like the ones in a watercolour tin."""
+        key = ("pot", i, w, h, picked)
+        img = self.ui_cache.get(key)
+        if img is None:
+            col = PALETTE[i][1]
+            pale = luma(col) > 235
+            k = 2
+            pad = round(h * 0.3) * k
+            W, H = w * k, h * k
+            big = pygame.Surface((W + 2 * pad, H + 2 * pad), pygame.SRCALPHA)
+            pan = pygame.Rect(pad, pad, W, H)
+            shadow = pygame.Surface(big.get_size(), pygame.SRCALPHA)
+            shadow.fill((20, 50, 70, 0))
+            pygame.draw.rect(shadow, (20, 50, 70, 120), pan.move(0, round(H * 0.12)), border_radius=H // 2)
+            big.blit(soften(shadow, max(2, H * 0.08)), (0, 0))
+            if picked:
+                m = round(H * 0.075)
+                ring = self.pick_color()
+                pygame.draw.rect(big, darker(ring, 0.72), pan.inflate(2 * m, 2 * m).move(0, round(H * 0.05)),
+                                 border_radius=H // 2 + m)
+                pygame.draw.rect(big, ring, pan.inflate(2 * m, 2 * m), border_radius=H // 2 + m)
+            else:
+                pygame.draw.rect(big, (200, 194, 188), pan.move(0, round(H * 0.05)), border_radius=H // 2)
+            pygame.draw.rect(big, (255, 253, 248), pan, border_radius=H // 2)
+            m = round(H * 0.1)
+            well = pan.inflate(-2 * m, -2 * m)
+            pygame.draw.rect(big, (200, 196, 192) if pale else darker(col, 0.62), well, border_radius=well.h // 2)
+            # The paint sits a little below the rim, lit from the top left.
+            d = round(H * 0.06)
+            paint = pygame.Rect(well.x + d // 2, well.y + d, well.w - d, well.h - d)
+            pygame.draw.rect(big, col, paint, border_radius=paint.h // 2)
+            shine = (226, 224, 230) if pale else lighter(col, 0.7)
+            R = paint.h * 0.33
+            cx, cy = paint.x + paint.h / 2, paint.centery
+            arc = [(cx + R * math.cos(a), cy + R * math.sin(a)) for a in
+                   (math.radians(190 + j * 8) for j in range(11))]
+            if paint.w > paint.h * 1.3:
+                arc.append((cx + paint.w * 0.12, cy - R))
+            for a, b in zip(arc, arc[1:]):
+                fat_line(big, shine, a, b, H * 0.027)
+            dot = arc[-1][0] + H * 0.13
+            pygame.draw.circle(big, shine, (dot, cy - R * (1 if paint.w > paint.h * 1.3 else 0.85)), H * 0.027)
+            img = self.ui_cache[key] = smooth_down(big, (big.get_width() // k, big.get_height() // k))
+        return img
 
     def draw_palette(self):
-        scr = self.screen
-        top = self.H - self.BAR_H
-        pygame.draw.rect(scr, (232, 218, 255), (0, top, self.W, self.BAR_H))
-        S = self.S
-        pygame.draw.line(scr, (190, 170, 230), (0, top), (self.W, top), round(4 * S))
+        h = self.swatch_r * 2.1
+        w = max(h, min(self.swatch_spacing * 0.76, h * 2))
         age = max(0.0, self.now - self.color_changed_at)
-        for i, ((_, col), (x, y)) in enumerate(zip(PALETTE, self.swatches)):
-            r = self.swatch_r
+        order = sorted(range(len(PALETTE)), key=lambda i: i == self.color_i)
+        for i in order:
+            k = 1.0
             if i == self.color_i:
-                r *= 1.3 + 0.25 * max(0.0, 1 - age * 4) * abs(math.sin(age * 20))
-                pygame.draw.aacircle(scr, INK, (x, y), r + 9 * S)
-                pygame.draw.aacircle(scr, WHITE, (x, y), r + 6 * S)
-            pygame.draw.aacircle(scr, darker(col, 0.7), (x, y + 4 * S), r)
-            pygame.draw.aacircle(scr, col, (x, y), r)
-            pygame.draw.aacircle(scr, darker(col), (x, y), r, round(3 * S))
+                # The chosen pan jumps up bigger, ringed in its own colour.
+                k = 1 + 0.18 * ease_out_back(min(1.0, age / 0.25))
+            pot = self.paint_pot(i, round(w * k), round(h * k), i == self.color_i)
+            self.screen.blit(pot, pot.get_rect(center=self.swatches[i]))
 
     def draw_cursor(self):
         scr = self.screen
@@ -2449,15 +2740,18 @@ class App:
             # Kept fully on screen, even right at the edges.
             r = 20 * S
             x, y = self.locator_pos(r)
-            pygame.draw.aacircle(scr, INK, (x, y), r + 5 * S)
-            pygame.draw.aacircle(scr, WHITE, (x, y), r + 2 * S)
+            pygame.draw.aacircle(scr, INK, (x, y), r + 7 * S)
+            pygame.draw.aacircle(scr, WHITE, (x, y), r + 5 * S)
             pygame.draw.aacircle(scr, self.color, (x, y), r)
+            pygame.draw.aacircle(scr, lighter(self.color, 0.7), (x - r * 0.35, y - r * 0.35), r * 0.22)
             return
         if self.tool == "brush":
             r = self.size["brush"]
             pygame.draw.aacircle(scr, self.color, (x, y), r)
             pygame.draw.aacircle(scr, INK, (x, y), r + 2 * S, round(2 * S))
             pygame.draw.aacircle(scr, WHITE, (x, y), r + 3 * S, max(1, round(S)))
+            brush = self.brush_cursor()
+            scr.blit(brush, brush.get_rect(bottomleft=(x - 8 * S, y + 8 * S)))
         elif self.tool == "railway":
             tx, ty = self.tdir
             step = self.rail_step
@@ -2515,6 +2809,17 @@ class App:
             star = pygame.transform.rotozoom(star, math.sin(self.now * 3) * 12, 1)
             scr.blit(star, star.get_rect(center=(x, y)))
 
+    def brush_cursor(self):
+        """A paintbrush dipped in the current colour, its tip 8 design pixels in from the bottom left."""
+        key = ("brush cursor", self.color)
+        img = self.ui_cache.get(key)
+        if img is None:
+            side, m = round(110 * self.S), 8 * self.S
+            big = pygame.Surface((side * 3, side * 3), pygame.SRCALPHA)
+            draw_paintbrush(big, (m * 3, (side - m) * 3), 130 * self.S * 3, self.color, -math.pi / 4)
+            img = self.ui_cache[key] = smooth_down(big, (side, side))
+        return img
+
     def is_wiggle(self):
         dist = sum(math.hypot(dx, dy) for _, dx, dy in self.shake)
         turns = 0
@@ -2549,6 +2854,15 @@ class App:
             pygame.draw.aacircle(scr, WHITE, pos, r + 2 * S)
             pygame.draw.aacircle(scr, self.color, pos, r)
 
+    def draw_card(self, s, radius):
+        """Fill s with a message card: the same painted block as the buttons."""
+        r = s.get_rect()
+        edge, depth = max(2, round(3 * self.S)), round(8 * self.S)
+        pygame.draw.rect(s, BIRCH_DARK, r, border_radius=radius)
+        pygame.draw.rect(s, BIRCH, (r.x, r.y, r.w, r.h - depth + edge), border_radius=radius)
+        pygame.draw.rect(s, CARD, (r.x + edge, r.y + edge, r.w - 2 * edge, r.h - depth - edge),
+                         border_radius=max(1, radius - edge))
+
     def draw_volume_osd(self):
         """A little speaker and volume bar at the top of the screen."""
         scr, S = self.screen, self.S
@@ -2557,13 +2871,13 @@ class App:
         panel.midtop = (self.W // 2, round(30 * S))
         shade = pygame.Surface(panel.size, pygame.SRCALPHA)
         shade.set_alpha(round(255 * min(1.0, (until - self.now) / 0.3)))
-        pygame.draw.rect(shade, (20, 20, 30, 215), shade.get_rect(), border_radius=round(24 * S))
+        self.draw_card(shade, round(24 * S))
         # Speaker.
         cx, cy = 48 * S, panel.h / 2
         body = [(cx - 22 * S, cy - 10 * S), (cx - 10 * S, cy - 10 * S), (cx + 6 * S, cy - 24 * S),
                 (cx + 6 * S, cy + 24 * S), (cx - 10 * S, cy + 10 * S), (cx - 22 * S, cy + 10 * S)]
-        pygame.draw.polygon(shade, WHITE, body)
-        pygame.draw.aalines(shade, WHITE, True, body)
+        pygame.draw.polygon(shade, INK, body)
+        pygame.draw.aalines(shade, INK, True, body)
         if muted:
             for d in (-1, 1):
                 pygame.draw.line(shade, (255, 90, 90), (cx + 14 * S, cy - 12 * S * d),
@@ -2572,15 +2886,15 @@ class App:
             for i in range(1, 3):
                 ring = pygame.Rect(0, 0, 26 * S * i, 26 * S * i)
                 ring.center = (cx + 4 * S, cy)
-                pygame.draw.arc(shade, WHITE, ring, -0.8, 0.8, round(4 * S))
+                pygame.draw.arc(shade, INK, ring, -0.8, 0.8, round(4 * S))
         # Bar.
         bar = pygame.Rect(round(100 * S), 0, panel.w - round(130 * S), round(18 * S))
         bar.centery = panel.h // 2
-        pygame.draw.rect(shade, (80, 80, 95), bar, border_radius=bar.h // 2)
+        pygame.draw.rect(shade, (224, 214, 198), bar, border_radius=bar.h // 2)
         if level is not None and level > 0:
             fill = bar.copy()
             fill.w = max(bar.h, round(bar.w * min(1.0, level)))
-            pygame.draw.rect(shade, (150, 150, 160) if muted else (255, 200, 0), fill,
+            pygame.draw.rect(shade, (150, 150, 160) if muted else (255, 170, 0), fill,
                              border_radius=bar.h // 2)
         scr.blit(shade, panel)
 
@@ -2590,15 +2904,15 @@ class App:
         panel = pygame.Rect(0, 0, round(620 * S), round(120 * S))
         panel.midtop = (self.W // 2, round(30 * S))
         shade = pygame.Surface(panel.size, pygame.SRCALPHA)
-        pygame.draw.rect(shade, (20, 20, 30, 215), shade.get_rect(), border_radius=round(24 * S))
+        self.draw_card(shade, round(24 * S))
         scr.blit(shade, panel)
         ring = pygame.Rect(0, 0, round(80 * S), round(80 * S))
         ring.midleft = (panel.x + round(24 * S), panel.centery)
-        pygame.draw.aacircle(scr, (80, 80, 95), ring.center, 40 * S, round(8 * S))
+        pygame.draw.aacircle(scr, (224, 214, 198), ring.center, 40 * S, round(8 * S))
         p = min(1.0, self.exit_hold / EXIT_HOLD_SECONDS)
-        pygame.draw.arc(scr, (255, 200, 0), ring, math.pi / 2 - 2 * math.pi * p, math.pi / 2, round(8 * S))
-        msg = self.font.render("Keep holding to exit...", True, WHITE)
-        sub = self.font.render("(the picture will be saved)", True, (190, 190, 200))
+        pygame.draw.arc(scr, (255, 170, 0), ring, math.pi / 2 - 2 * math.pi * p, math.pi / 2, round(8 * S))
+        msg = self.font.render("Keep holding to exit...", True, INK)
+        sub = self.font.render("(the picture will be saved)", True, (110, 104, 116))
         scr.blit(msg, (ring.right + 24 * S, panel.centery - msg.get_height() - 2 * S))
         scr.blit(sub, (ring.right + 24 * S, panel.centery + 4 * S))
 
@@ -2609,26 +2923,26 @@ class App:
         panel = pygame.Rect(0, 0, round(max(720 * S, self.font.size("x" * 52)[0])), round(250 * S))
         panel.center = self.canvas_rect.center
         shade = pygame.Surface(panel.size, pygame.SRCALPHA)
-        pygame.draw.rect(shade, (20, 20, 30, 230), shade.get_rect(), border_radius=round(28 * S))
-        title = self.font.render("To close Euan Paint, hold these keys together:", True, WHITE)
+        self.draw_card(shade, round(28 * S))
+        title = self.font.render("To close Euan Paint, hold these keys together:", True, INK)
         shade.blit(title, title.get_rect(midtop=(panel.w / 2, 28 * S)))
         big = pygame.font.Font(None, round(64 * S))
         caps = [big.render(k, True, INK) for k in ("Ctrl", "Shift", "Q")]
-        plus = big.render("+", True, WHITE)
+        plus = big.render("+", True, INK)
         pad, gap = round(44 * S), round(30 * S)
         widths = [c.get_width() + pad for c in caps]
         x = (panel.w - sum(widths) - 2 * (plus.get_width() + gap)) / 2
         for i, (cap, w) in enumerate(zip(caps, widths)):
             key = pygame.Rect(round(x), round(88 * S), w, round(82 * S))
             pygame.draw.rect(shade, (150, 150, 165), key.move(0, round(6 * S)), border_radius=round(14 * S))
-            pygame.draw.rect(shade, (245, 245, 250), key, border_radius=round(14 * S))
+            pygame.draw.rect(shade, WHITE, key, border_radius=round(14 * S))
             shade.blit(cap, cap.get_rect(center=key.center))
             x += w
             if i < 2:
                 shade.blit(plus, plus.get_rect(center=(x + (plus.get_width() + gap) / 2, key.centery)))
                 x += plus.get_width() + gap
         sub = self.font.render(f"for {EXIT_HOLD_SECONDS:g} seconds. The picture is saved automatically.",
-                               True, (200, 200, 215))
+                               True, (110, 104, 116))
         shade.blit(sub, sub.get_rect(midbottom=(panel.w / 2, panel.h - 26 * S)))
         shade.set_alpha(round(255 * fade))
         scr.blit(shade, panel)

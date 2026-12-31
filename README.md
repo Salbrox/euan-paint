@@ -13,6 +13,10 @@ sounds, and no easy way out.
 | Press any key | A random shape pops up somewhere on the page (with the text tool on, it types instead) |
 | Lost the pointer? Wiggle the mouse | The pointer pops up big for a moment. Near the screen edges it also sends out rainbow ripples so it's easy to spot. |
 
+The page sits in a wooden paintbox. Square blocks are tools: the one in use
+stands up out of the tray, ringed in the current colour. Round buttons (size,
+undo and the bin) do something straight away.
+
 **Toolbar (left):**
 
 - **Brush**: paints in the current colour.
@@ -64,7 +68,7 @@ candy cane and a jingle bell, each with its own sound. The everyday stamps stay
 where they always are. Pressing keys can pop up Christmas shapes too. From 26
 December they go away until next year.
 
-**Colours (bottom):** 14 swatches. Click one, or just scroll.
+**Colours (bottom):** 14 pans of paint. Click one, or just scroll.
 
 ## Setup
 
