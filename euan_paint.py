@@ -67,14 +67,45 @@ SIZES = [
 ]
 STAMPS = ["star", "heart", "smiley", "flower", "sun",
           "fish", "car", "train", "butterfly", "rocket"]
-# Extra stamps that get their own column in the run up to Christmas.
-CHRISTMAS_STAMPS = ["tree", "snowman", "present", "candycane", "bell"]
+# Extra stamps that get their own column, on a tray of their own colour, at
+# special times of year.
+SEASONS = {
+    "christmas": dict(stamps=["tree", "snowman", "present", "candycane", "bell"], tray=(36, 122, 78)),
+    "newyear": dict(stamps=["firework", "clock", "partyhat", "balloon", "popper"], tray=(38, 48, 108)),
+    "stpatricks": dict(stamps=["shamrock", "goldpot", "greenhat", "harp", "horseshoe"], tray=(46, 146, 74)),
+    "easter": dict(stamps=["egg", "chick", "bunny", "lamb", "basket"], tray=(176, 156, 226)),
+    "halloween": dict(stamps=["pumpkin", "ghost", "bat", "witchhat", "cat"], tray=(88, 58, 134)),
+}
 
 
-def is_christmas_season(today=None):
-    """1 to 25 December."""
+def easter_sunday(year):
+    """Western Easter, by the anonymous Gregorian algorithm."""
+    a, (b, c) = year % 19, divmod(year, 100)
+    d, e = divmod(b, 4)
+    g = (8 * b + 13) // 25
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = divmod(c, 4)
+    m = (32 + 2 * e + 2 * i - h - k) % 7
+    n = (a + 11 * h + 22 * m) // 451
+    month, day = divmod(h + m - 7 * n + 114, 31)
+    return date(year, month, day + 1)
+
+
+def current_season(today=None):
+    """The name of the season whose stamps are out today, or None."""
     today = today or date.today()
-    return today.month == 12 and today.day <= 25
+    day = (today.month, today.day)
+    if (12, 1) <= day <= (12, 25):
+        return "christmas"
+    if day >= (12, 26) or day <= (1, 2):
+        return "newyear"
+    if (3, 11) <= day <= (3, 17):  # before Easter, which can start this early
+        return "stpatricks"
+    if -14 <= (today - easter_sunday(today.year)).days <= 1:
+        return "easter"
+    if (10, 15) <= day <= (10, 31):
+        return "halloween"
+    return None
 
 
 TOOLS = ["brush", "rainbow", "railway", "music", "glitter", "text", "bucket", "eraser", "size",
@@ -91,6 +122,20 @@ SOLFA_STEPS = [0, 2, 4, 5, 7, 9, 11, 12]
 BOUNCE_SECONDS = 0.45
 UNDO_STEPS = 20
 GOLD = (255, 205, 40)
+
+# The window dressing: a wooden paintbox around the paper.
+BIRCH = (236, 200, 142)
+BIRCH_DARK = (176, 128, 74)
+TRAY = (112, 190, 206)         # the painted inside of the box
+BLOCK = (255, 251, 242)        # tool and stamp blocks
+CARD = (255, 251, 242)         # message panels
+# Buttons that do something once (rather than being picked) are round.
+ACTIONS = {"size": BLOCK, "undo": (64, 146, 240), "clear": (240, 88, 88)}
+BLOCK_SIDE = (222, 190, 142)
+BLOCK_SCALE = 0.9              # blocks are drawn a bit smaller than the area that can be tapped
+PICKED_SCALE = 1.14
+# Icons that change with the current colour.
+COLORED_TOOLS = {"brush", "glitter", "text", "bucket", "size"}
 
 CTRL_KEYS = {pygame.K_LCTRL, pygame.K_RCTRL}
 SHIFT_KEYS = {pygame.K_LSHIFT, pygame.K_RSHIFT}
@@ -172,9 +217,88 @@ def rotated_rect_points(cx, cy, w, h, angle):
     return pts
 
 
+def fat_polygon(s, color, pts, r):
+    """A polygon grown by r with rounded corners."""
+    pygame.draw.polygon(s, color, pts)
+    for a, b in zip(pts, pts[1:] + pts[:1]):
+        fat_line(s, color, a, b, r)
+
+
+def fat_line(s, color, a, b, r):
+    """A line of half-width r with round ends."""
+    d = math.hypot(b[0] - a[0], b[1] - a[1])
+    if d > 0:
+        nx, ny = -(b[1] - a[1]) / d * r, (b[0] - a[0]) / d * r
+        pygame.draw.polygon(s, color, [(a[0] + nx, a[1] + ny), (b[0] + nx, b[1] + ny),
+                                       (b[0] - nx, b[1] - ny), (a[0] - nx, a[1] - ny)])
+    # Round ends, as polygons too: drawn circles land on whole pixels and leave
+    # a scalloped edge where many short lines make a curve.
+    n = max(8, min(40, round(r * 2)))
+    for x, y in (a, b):
+        pygame.draw.polygon(s, color, [(x + r * math.cos(i * 2 * math.pi / n), y + r * math.sin(i * 2 * math.pi / n))
+                                       for i in range(n)])
+
+
+def soften(s, amount):
+    """Blur by scaling down and up again (works in any pygame version)."""
+    w, h = s.get_size()
+    small = pygame.transform.smoothscale(s, (max(1, round(w / amount)), max(1, round(h / amount))))
+    return pygame.transform.smoothscale(small, (w, h))
+
+
+def draw_paintbrush(s, tip, length, color, angle):
+    """A chunky paintbrush whose bristles end at tip; the handle points along angle."""
+    ca, sa = math.cos(angle), math.sin(angle)
+    u = length / 100
+
+    def shape(profile, col, edge):
+        side = [(t, w) for t, w in profile] + [(t, -w) for t, w in reversed(profile)]
+        pts = [(tip[0] + (t * ca - w * sa) * u, tip[1] + (t * sa + w * ca) * u) for t, w in side]
+        fat_polygon(s, edge, pts, 3.2 * u)
+        fat_polygon(s, col, pts, 0.8 * u)
+
+    def shine(t0, t1, w, col):
+        a, b = [(tip[0] + (t * ca - w * sa) * u, tip[1] + (t * sa + w * ca) * u) for t in (t0, t1)]
+        fat_line(s, col, a, b, 1.5 * u)
+
+    shape([(48, 6), (58, 7.5), (72, 6), (96, 3)], (255, 178, 54), (158, 92, 22))
+    shine(56, 80, -3, (255, 222, 150))
+    shape([(3, 0.5), (10, 5), (18, 9), (26, 11), (34, 10)], color, darker(color))
+    shine(17, 28, -5, lighter(color, 0.6))
+    shape([(35, 9), (48, 6.5)], (198, 206, 218), (92, 100, 116))
+
+
+def make_wood(w, h, seed):
+    """A birch plank with the grain running along its longer side."""
+    if h > w:
+        return pygame.transform.rotate(make_wood(h, w, seed), 90)
+    s = pygame.Surface((w, h))
+    s.fill(BIRCH)
+    rnd = random.Random(seed)
+    u = h / 100
+    knots = [(rnd.uniform(0.1, 0.9) * w, rnd.uniform(0.1, 0.9) * h) for _ in range(max(1, round(w / h / 5)))]
+    waves = [(rnd.uniform(3, 8), rnd.uniform(1.0, 2.5) * u, rnd.uniform(0, 6)) for _ in range(3)]
+    n = 34
+    step = max(4, round(8 * u))
+    for i in range(n):
+        y0 = (i + rnd.uniform(-0.3, 0.3)) * h / n
+        col = tuple(round(a + (b - a) * rnd.uniform(0.05, 0.26)) for a, b in zip(BIRCH, BIRCH_DARK))
+        if i % 5 == 0:
+            col = lighter(BIRCH, 0.3)
+        pts = []
+        for x in range(-step, w + 2 * step, step):
+            y = y0 + sum(a * math.sin(x / w * f * 2 * math.pi + p) for f, a, p in waves)
+            for kx, ky in knots:  # the grain flows around knots
+                near = math.exp(-((x - kx) / (26 * u)) ** 2 - ((y0 - ky) / (18 * u)) ** 2)
+                y += (9 * u if y0 > ky else -9 * u) * near
+            pts.append((x, y))
+        pygame.draw.lines(s, col, False, pts, max(1, round(rnd.uniform(0.6, 1.8) * u)))
+    return s
+
+
 # ----------------------------------------------------------------- drawing
 
-def draw_train(s, ox, oy, k, color):
+def draw_train(s, ox, oy, k, color, turn=0.0):
     """Cartoon steam engine facing right, in a 200 x 140 design box scaled by k."""
     def R(x, y, w, h):
         return pygame.Rect(round(ox + x * k), round(oy + y * k),
@@ -207,9 +331,11 @@ def draw_train(s, ox, oy, k, color):
                     max(1, round(2.5 * k)))
     for x in (44, 94, 144):
         pygame.draw.circle(s, INK, P(x, 112), 20 * k)
-    pygame.draw.line(s, (190, 190, 200), P(44, 112), P(144, 112), max(1, round(5 * k)))
     for x in (44, 94, 144):
         pygame.draw.circle(s, (190, 190, 200), P(x, 112), 8 * k)
+    # The rod joining the wheels goes round with them.
+    rx, ry = 9 * (math.cos(turn) - 1), 9 * math.sin(turn)
+    pygame.draw.line(s, (190, 190, 200), P(44 + rx, 112 + ry), P(144 + rx, 112 + ry), max(1, round(5 * k)))
 
 
 def draw_carriage(s, ox, oy, k, color):
@@ -273,12 +399,13 @@ def draw_track(s, pts, heads, gauge, start=0, offset=(0, 0), phase=0):
         pygame.draw.lines(s, RAIL_SHINE, False, rail, max(1, width // 3))
 
 
-TUNNEL_ANCHOR = (0.36, 0.76)  # where the track ends, deep inside the opening
-TUNNEL_SIZE = 10               # tunnel width in track gauges
+TUNNEL_ANCHOR = (0.3915, 0.7735)  # where the track ends, deep inside the opening
+TUNNEL_SIZE = 10.6             # tunnel width in track gauges
 
 
 def make_tunnel_sprites(width):
-    """Upright grassy hill with a stone tunnel mouth on its left, in a 100 x 80 design box.
+    """Upright grassy hill with a stone tunnel mouth on its left, in a 100 x 80 design box
+    with a little room added on the left and top.
 
     The track runs in level from the left. Returns (front, interior): the
     interior is the dark inside of the tunnel, painted under the track and
@@ -287,59 +414,90 @@ def make_tunnel_sprites(width):
     Flip both horizontally for a tunnel that faces right.
     """
     height = round(width * 0.8)
-    W, H = width * 2, height * 2
-    k = W / 100
+    W, H = width * 3, height * 3
+    k = W / 106
+    left, top = 5.5, 4.8
+    ow = 1.5  # outline width
 
     def P(x, y):
-        return (x * k, y * k)
+        return ((x + left) * k, (y + top) * k)
 
-    def R(x, y, w, h):
-        return pygame.Rect(round(x * k), round(y * k), round(w * k), round(h * k))
+    def curve(*knots):
+        """A smooth outline through Bezier pieces: start, then (control, control, end) each time."""
+        pts, at = [], knots[0]
+        for c1, c2, end in knots[1:]:
+            for i in range(24):
+                t = i / 24
+                w = ((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3)
+                pts.append(P(*(sum(a * q[n] for a, q in zip(w, (at, c1, c2, end))) for n in (0, 1))))
+            at = end
+        return pts + [P(*at)]
 
     def opening(surf, col):
         pygame.draw.circle(surf, col, P(24, 52), 18 * k, draw_top_left=True, draw_top_right=True)
-        pygame.draw.rect(surf, col, R(6, 52, 36, 29))
+        pygame.draw.rect(surf, col, pygame.Rect(round((6 + left) * k), round((52 + top) * k) - 1, round(36 * k), H))
 
-    ow = max(2, round(1.6 * k))
-    grass, grass_dark = (120, 195, 85), (70, 140, 55)
-    stone, stone_dark = (175, 170, 165), (105, 100, 98)
+    grass, grass_dark = (122, 198, 88), (66, 136, 56)
     s = pygame.Surface((W, H), pygame.SRCALPHA)
-    pygame.draw.ellipse(s, grass, R(2, 6, 104, 150))
-    pygame.draw.ellipse(s, grass_dark, R(2, 6, 104, 150), ow)
-    for x, y in ((60, 22), (84, 34), (74, 56), (90, 70), (46, 14)):
-        pygame.draw.arc(s, grass_dark, R(x - 3, y - 2, 6, 6), math.pi * 0.1, math.pi * 0.9, ow)
-    for (x, y), col in (((66, 34), (255, 215, 0)), ((86, 52), (255, 120, 180)),
-                        ((58, 66), (255, 255, 255)), ((78, 20), (255, 140, 0))):
-        pygame.draw.circle(s, col, P(x, y), 2.6 * k)
-        pygame.draw.circle(s, darker(col), P(x, y), 2.6 * k, max(1, ow // 2))
-    # Stone arch over the opening, standing on a pillar on the deep (right) side.
-    pygame.draw.circle(s, stone, P(24, 52), 27 * k, draw_top_left=True, draw_top_right=True)
-    pygame.draw.rect(s, stone, R(42, 52, 9, 29))
-    pygame.draw.circle(s, stone_dark, P(24, 52), 27 * k, ow, draw_top_left=True, draw_top_right=True)
-    pygame.draw.line(s, stone_dark, P(51, 52), P(51, 80), ow)
-    for i in range(7):
-        ang = math.pi * i / 6
-        pygame.draw.line(s, stone_dark, P(24 + 18 * math.cos(ang), 52 - 18 * math.sin(ang)),
-                         P(24 + 27 * math.cos(ang), 52 - 27 * math.sin(ang)), ow)
-    for y in (60, 70):
-        pygame.draw.line(s, stone_dark, P(42, y), P(51, y), ow)
+    hill = curve((26, 76), ((20, 40), (34, 5), (58, 5)), ((78, 5), (84, 26), (89, 42)), ((92, 53), (96, 62), (96, 76)))
+    fat_polygon(s, grass_dark, hill, (1 + ow) * k)
+    fat_polygon(s, grass, hill, 1 * k)
+    # Softer light on the brow of the hill, and a darker foot.
+    layer = pygame.Surface((W, H), pygame.SRCALPHA)
+    fat_polygon(layer, (152, 218, 112), curve((40, 22), ((47, 9), (68, 5), (76, 24)), ((68, 14), (50, 16), (40, 22))), 1.2 * k)
+    fat_polygon(layer, (100, 178, 74), curve((52, 76), ((64, 62), (82, 66), (95, 58)), ((96, 64), (96, 70), (96, 76))), 1 * k)
+    s.blit(layer, (0, 0))
+    for x, y in ((66, 22), (84, 44), (68, 46), (60, 62)):
+        for dx in (-2.2, 0, 2.2):  # tufts of grass
+            fat_line(s, grass_dark, P(x + dx * 0.4, y), P(x + dx, y - 3.4 + abs(dx) * 0.4), 0.5 * k)
+    for x, y, col in ((76, 34, (255, 225, 70)), (86, 60, (255, 130, 185)), (62, 34, WHITE), (72, 66, (255, 160, 50))):
+        for i in range(5):
+            a = i * 2 * math.pi / 5 - math.pi / 2
+            pygame.draw.circle(s, darker(col, 0.72), P(x + 1.9 * math.cos(a), y + 1.9 * math.sin(a)), 1.75 * k)
+        for i in range(5):
+            a = i * 2 * math.pi / 5 - math.pi / 2
+            pygame.draw.circle(s, col, P(x + 1.9 * math.cos(a), y + 1.9 * math.sin(a)), 1.35 * k)
+        pygame.draw.circle(s, (240, 150, 30) if col != (255, 160, 50) else (255, 235, 120), P(x, y), 1.2 * k)
+    # The mouth: separate rounded stones round the arch, on mortar, with a
+    # pillar down the deep (right) side.
+    mortar, edge = (150, 142, 138), (92, 86, 88)
+    ring = [P(24 + 22.5 * math.cos(a), 52 - 22.5 * math.sin(a)) for a in (i * math.pi / 40 for i in range(41))]
+    for col, r in ((edge, 5 + ow), (mortar, 5)):
+        for a, b in zip(ring, ring[1:]):
+            fat_line(s, col, a, b, r * k)
+        fat_line(s, col, P(46.5, 52), P(46.5, 73.5), r * k)
+    stones = [(180, 174, 170), (196, 190, 184), (170, 164, 162)]
+    for i in range(8):
+        a0, a1 = math.pi * (i + 0.2) / 8, math.pi * (i + 0.8) / 8
+        block = [P(24 + r * math.cos(a), 52 - r * math.sin(a))
+                 for r, angles in ((20.3, (a0, (a0 + a1) / 2, a1)), (25, (a1, (a0 + a1) / 2, a0))) for a in angles]
+        fat_polygon(s, stones[i % 3], block, 1.3 * k)
+    for i, y in enumerate((53, 60.5, 68)):
+        fat_polygon(s, stones[(i + 1) % 3], [P(44.2, y + 1.3), P(48.8, y + 1.3), P(48.8, y + 5.6), P(44.2, y + 5.6)], 1.3 * k)
     # Cut out the opening, plus a clear way in on the left so arriving trains
     # stay in view until they reach the dark.
+    lip = pygame.Surface((W, H), pygame.SRCALPHA)
     opening(s, (0, 0, 0, 0))
-    pygame.draw.rect(s, (0, 0, 0, 0), R(0, 44, 7, 37))
     shade = pygame.Surface((W, H), pygame.SRCALPHA)
     for x in range(W):
-        depth = max(0.0, min(1.0, (x / k - 8) / 30))
-        pygame.draw.line(shade, (20, 15, 25, round(255 * depth ** 1.2)), (x, 0), (x, H))
+        depth = max(0.0, min(1.0, (x / k - left - 8) / 30))
+        pygame.draw.line(shade, (28, 20, 38, round(255 * depth ** 1.2)), (x, 0), (x, H))
     mask = pygame.Surface((W, H), pygame.SRCALPHA)
     opening(mask, (255, 255, 255, 255))
     shade.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
     s.blit(shade, (0, 0))
-    pygame.draw.circle(s, stone_dark, P(24, 52), 18 * k, ow, draw_top_left=True, draw_top_right=True)
-    pygame.draw.line(s, stone_dark, P(42, 52), P(42, 80), ow)
+    inner = [P(24 + 18 * math.cos(a), 52 - 18 * math.sin(a)) for a in (i * math.pi / 40 for i in range(41))]
+    for a, b in zip([P(42, 77)] + inner, inner):
+        fat_line(lip, edge, a, b, ow / 2 * k)
+    s.blit(lip, (0, 0))
 
     inside = pygame.Surface((W, H), pygame.SRCALPHA)
-    opening(inside, (70, 60, 75, 255))
+    opening(inside, (74, 62, 84, 255))
+    # Both end level with the foot of the hill, with a rounded corner.
+    foot = pygame.Surface((W, H), pygame.SRCALPHA)
+    pygame.draw.rect(foot, WHITE, pygame.Rect(0, -H, W, H + round((78.5 + top) * k)), border_radius=round(3 * k))
+    s.blit(foot, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    inside.blit(foot, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
     size = (width, height)
     return smooth_down(s, size), smooth_down(inside, size)
 
@@ -369,9 +527,14 @@ def make_train_sprite(width, color=(230, 40, 40)):
     return smooth_down(big, (width, height))
 
 
-def render_stamp(shape, color, size):
-    """Render a stamp at 2x and scale down, which gives smooth edges."""
-    S = size * 2
+def render_stamp(shape, color, size, phase=0.0):
+    """Render a stamp at 3x and scale down, which gives smooth edges.
+
+    phase runs from 0 to 1 and moves the stamp's own parts: wheels turn, wings
+    flap, lights blink. 0 is the stamp at rest, as it is painted into the picture.
+    """
+    S = size * 3
+    turn = 2 * math.pi * phase
     s = pygame.Surface((S, S), pygame.SRCALPHA)
     u = S / 100
     dark = darker(color)
@@ -398,7 +561,32 @@ def render_stamp(shape, color, size):
         if outline:
             pygame.draw.ellipse(s, dark, rect, ow)
 
-    def face(cx, cy, k=1.0):
+    def merged(col, parts, edge=None):
+        """Overlapping dots, lines and polygons that melt into one outlined shape."""
+        for c, grow in ((edge or darker(col), 2.6), (col, 0)):
+            for kind, *a in parts:
+                if kind == "dot":
+                    pygame.draw.circle(s, c, P(a[0], a[1]), (a[2] + grow) * u)
+                elif kind == "line":
+                    fat_line(s, c, P(*a[0]), P(*a[1]), (a[2] + grow) * u)
+                else:
+                    fat_polygon(s, c, [P(*q) for q in a[0]], (a[1] + grow) * u)
+
+    def curved_line(col, pts, r):
+        """A smooth line through the points."""
+        path = [pts[0]] + list(pts) + [pts[-1]]
+        run = []
+        for a, b, c, d in zip(path, path[1:], path[2:], path[3:]):
+            for j in range(8):
+                t = j / 8
+                run.append(P(*(0.5 * (2 * q + (r1 - p1) * t + (2 * p1 - 5 * q + 4 * r1 - s1) * t * t
+                                      + (3 * q - p1 - 3 * r1 + s1) * t ** 3)
+                               for p1, q, r1, s1 in zip(a, b, c, d))))
+        run.append(P(*pts[-1]))
+        for a, b in zip(run, run[1:]):
+            fat_line(s, col, a, b, r * u)
+
+    def face(cx, cy, k=1.0, feature=feature):
         pygame.draw.circle(s, feature, P(cx - 7 * k, cy - 4 * k), 3.2 * k * u)
         pygame.draw.circle(s, feature, P(cx + 7 * k, cy - 4 * k), 3.2 * k * u)
         pygame.draw.arc(s, feature, R(cx - 8 * k, cy - 3 * k, 16 * k, 12 * k),
@@ -423,20 +611,23 @@ def render_stamp(shape, color, size):
         face(50, 44, 1.1)
     elif shape == "smiley":
         circle(color, 50, 50, 46)
-        pygame.draw.ellipse(s, feature, R(33, 26, 10, 18))
-        pygame.draw.ellipse(s, feature, R(57, 26, 10, 18))
+        for x in (38, 62):
+            if phase:  # eyes squeezed shut, giggling
+                curved_line(feature, [(x - 7, 38), (x, 31), (x + 7, 38)], 2)
+            else:
+                pygame.draw.ellipse(s, feature, R(x - 5, 26, 10, 18))
         pygame.draw.arc(s, feature, R(26, 32, 48, 44), math.pi + 0.25, 2 * math.pi - 0.25,
                         round(4 * u))
     elif shape == "flower":
         for i in range(6):
-            a = i * math.pi / 3
+            a = (i + phase) * math.pi / 3
             circle(color, 50 + 28 * math.cos(a), 50 + 28 * math.sin(a), 19)
         near_yellow = abs(color[0] - 255) + abs(color[1] - 214) + color[2] < 120
         circle((255, 130, 0) if near_yellow else (255, 210, 0), 50, 50, 18)
         face(50, 52, 0.9)
     elif shape == "sun":
         for i in range(12):
-            a = i * math.pi / 6
+            a = (i + phase) * math.pi / 6
             poly(color, [P(50 + 30 * math.cos(a - 0.2), 50 + 30 * math.sin(a - 0.2)),
                          P(50 + 48 * math.cos(a), 50 + 48 * math.sin(a)),
                          P(50 + 30 * math.cos(a + 0.2), 50 + 30 * math.sin(a + 0.2))])
@@ -444,7 +635,8 @@ def render_stamp(shape, color, size):
         face(50, 52, 1.4)
     elif shape == "fish":
         poly(color, [P(44, 30), P(56, 12), P(66, 32)])
-        poly(color, [P(30, 50), P(4, 26), P(12, 50), P(4, 74)])
+        poly(color, [P(30, 50), P(4 + 9 * abs(math.sin(turn)), 26 + 5 * math.sin(turn)), P(12, 50),
+                     P(4 + 9 * abs(math.sin(turn)), 74 + 5 * math.sin(turn))])
         ellipse(color, R(22, 26, 64, 48))
         circle(WHITE, 70, 44, 8)
         pygame.draw.circle(s, INK, P(72, 45), 4 * u)
@@ -459,15 +651,21 @@ def render_stamp(shape, color, size):
         circle((255, 230, 90), 89, 56, 4)
         for x in (28, 72):
             pygame.draw.circle(s, (40, 40, 45), P(x, 76), 13 * u)
-            pygame.draw.circle(s, (200, 200, 205), P(x, 76), 5 * u)
+            for i in range(5):
+                a = (i + phase) * 2 * math.pi / 5 - math.pi / 2
+                fat_line(s, (200, 200, 205), P(x, 76), P(x + 7.5 * math.cos(a), 76 + 7.5 * math.sin(a)), 1.5 * u)
+            pygame.draw.circle(s, (225, 225, 230), P(x, 76), 3.4 * u)
     elif shape == "train":
-        draw_train(s, 0, 15 * u, 0.5 * u, color)
+        draw_train(s, 0, 15 * u, 0.5 * u, color, turn)
     elif shape == "butterfly":
-        for rect in (R(6, 10, 42, 44), R(52, 10, 42, 44), R(14, 48, 34, 36), R(52, 48, 34, 36)):
-            ellipse(color, rect)
         spot = lighter(color, 0.55)
-        for x, y, r in ((27, 32, 9), (73, 32, 9), (31, 66, 6), (69, 66, 6)):
-            circle(spot, x, y, r, outline=False)
+        fold = 0.3 + 0.7 * abs(math.cos(turn / 2))  # how far open the wings are
+        for side in (-1, 1):
+            for x, y, w, h, r in ((2, 48, 34, 36, 6), (2, 10, 42, 44, 9)):
+                left = 50 + 2 * side if side > 0 else 50 - (x + w * fold)
+                ellipse(color, R(left, y, w * fold, h))
+                mid = left + w * fold / 2
+                pygame.draw.ellipse(s, spot, R(mid - r * fold, y + h / 2 - r, 2 * r * fold, 2 * r))
         pygame.draw.line(s, INK, P(48, 22), P(38, 6), ow)
         pygame.draw.line(s, INK, P(52, 22), P(62, 6), ow)
         pygame.draw.circle(s, INK, P(38, 6), 3 * u)
@@ -485,9 +683,10 @@ def render_stamp(shape, color, size):
         pygame.draw.rect(s, (80, 45, 20), R(42, 80, 16, 16), ow)
         for top, bottom, half in ((14, 42, 22), (28, 62, 32), (44, 84, 42)):
             poly(color, [P(50, top), P(50 + half, bottom), P(50 - half, bottom)])
-        for x, y, col in ((34, 78, (255, 60, 60)), (68, 76, (60, 150, 255)),
-                          (62, 56, (255, 215, 0)), (38, 57, (230, 90, 230)), (52, 38, (255, 140, 0))):
-            circle(col, x, y, 4.5)
+        for i, (x, y, col) in enumerate(((34, 78, (255, 60, 60)), (68, 76, (60, 150, 255)),
+                                         (62, 56, (255, 215, 0)), (38, 57, (230, 90, 230)), (52, 38, (255, 140, 0)))):
+            lit = phase and (i + round(phase * 2)) % 2
+            circle(lighter(col, 0.7) if lit else col, x, y, 6 if lit else 4.5)
         face(50, 64, 0.9)
         star = []
         for i in range(10):
@@ -522,19 +721,23 @@ def render_stamp(shape, color, size):
         pygame.draw.rect(s, dark, tail, ow, border_radius=round(3 * u))
     elif shape == "present":
         ribbon = WHITE if abs(color[0] - 255) + abs(color[1] - 205) + color[2] < 150 else GOLD
+        up = 7 * math.sin(turn / 2)  # the lid lifts for a peek inside
         box = R(12, 40, 76, 54)
-        lid = R(8, 30, 84, 16)
+        lid = R(8, 30 - up, 84, 16)
+        if phase:
+            pygame.draw.rect(s, (255, 244, 170), R(14, 34, 72, 14))
         for rect in (box, lid):
             pygame.draw.rect(s, color, rect, border_radius=round(4 * u))
             pygame.draw.rect(s, dark, rect, ow, border_radius=round(4 * u))
-        pygame.draw.rect(s, ribbon, R(43, 31, 14, 62))
+        pygame.draw.rect(s, ribbon, R(43, 41, 14, 52))
+        pygame.draw.rect(s, ribbon, R(43, 31 - up, 14, 14))
         pygame.draw.rect(s, ribbon, R(13, 60, 74, 12))
         for side in (-1, 1):
-            loop = [P(50, 30), P(50 + side * 26, 8), P(50 + side * 30, 26)]
+            loop = [P(50, 30 - up), P(50 + side * 26, 8 - up), P(50 + side * 30, 26 - up)]
             pygame.draw.polygon(s, ribbon, loop)
             pygame.draw.polygon(s, darker(ribbon, 0.7), loop, ow)
-        pygame.draw.circle(s, ribbon, P(50, 29), 7 * u)
-        pygame.draw.circle(s, darker(ribbon, 0.7), P(50, 29), 7 * u, ow)
+        pygame.draw.circle(s, ribbon, P(50, 29 - up), 7 * u)
+        pygame.draw.circle(s, darker(ribbon, 0.7), P(50, 29 - up), 7 * u, ow)
     elif shape == "candycane":
         # A walking-stick hook: a half circle on top of a straight stick.
         # Points about 3 units apart, so the stripes come out evenly spaced.
@@ -547,10 +750,10 @@ def render_stamp(shape, color, size):
         for p in (path[0], path[-1]):
             pygame.draw.circle(s, dark, p, width / 2 + ow)
         for i in range(len(path) - 1):
-            col = color if (i // 3) % 2 == 0 else WHITE
+            col = color if ((i + round(phase * 6)) // 3) % 2 == 0 else WHITE
             pygame.draw.line(s, col, path[i], path[i + 1], width)
             pygame.draw.circle(s, col, path[i + 1], width / 2)
-        pygame.draw.circle(s, color, path[0], width / 2)
+        pygame.draw.circle(s, color if round(phase * 6) % 6 < 3 else WHITE, path[0], width / 2)
     elif shape == "bell":
         pts = [P(50, 14)]
         for i in range(1, 9):
@@ -567,7 +770,338 @@ def render_stamp(shape, color, size):
             pygame.draw.ellipse(s, (25, 100, 40), R(50 + dx - 9, 6, 18, 10), ow)
         circle((230, 30, 40), 50, 10, 5)
         face(50, 50)
+    elif shape == "firework":
+        # Two rings of flying sparks: a drop shape for each, fat end outwards.
+        for i in range(16):
+            a = i * math.pi / 8
+            long = i % 2 == 0
+            far = (43 if long else 29) - (6 if long else -6) * math.sin(turn / 2)
+            near, r = (24, 4.6) if long else (17, 3.6)
+            col = color if long else (GOLD, (255, 105, 180), (60, 170, 255), (90, 200, 80))[i // 2 % 4]
+            x, y = math.cos(a), math.sin(a)
+            merged(col, [("poly", [(50 + near * x, 50 + near * y),
+                                   (50 + far * x - r * y, 50 + far * y + r * x),
+                                   (50 + far * x + r * y, 50 + far * y - r * x)], 0.3), ("dot", 50 + far * x, 50 + far * y, r)])
+        burst = []
+        for i in range(20):
+            a, r = i * math.pi / 10, 17 if i % 2 == 0 else 12
+            burst.append((50 + r * math.cos(a), 50 + r * math.sin(a)))
+        merged(GOLD, [("poly", burst, 0.8)])
+        face(50, 51, 0.8, INK)
+    elif shape == "clock":
+        for x in (-1, 1):
+            merged(GOLD, [("line", (50 + 20 * x, 80), (50 + 27 * x, 92), 4)])
+            merged(GOLD, [("dot", 50 + 23 * x, 17, 10)])
+        merged(color, [("dot", 50, 52, 37)])
+        merged((255, 253, 246), [("dot", 50, 52, 27)])
+        for i in range(12):
+            a = i * math.pi / 6
+            pygame.draw.circle(s, INK, P(50 + 23 * math.cos(a), 52 + 23 * math.sin(a)), (2 if i % 3 == 0 else 1.1) * u)
+        for a, r, w, col in ((turn, 19, 1.8, INK), (turn - 0.55, 14, 2.2, dark)):  # nearly midnight
+            fat_line(s, col, P(50, 50), P(50 + r * math.sin(a), 50 - r * math.cos(a)), w * u)
+        face(50, 62, 0.8, INK)
+    elif shape == "partyhat":
+        merged(color, [("poly", [(50, 20), (80, 84), (20, 84)], 4)])
+        stripe = lighter(color, 0.6)
+        for x, y, r in ((50, 36, 4), (38, 80, 4.5), (62, 80, 4.5), (66, 62, 3.5), (34, 62, 3.5)):
+            circle(stripe, x, y, r, outline=False)
+        face(50, 62)
+        merged(GOLD, [("dot", 50 + 8 * math.cos(i * math.pi / 3), 15 + 8 * math.sin(i * math.pi / 3), 4)
+                      for i in range(6)] + [("dot", 50, 15, 7)])
+        merged(GOLD, [("line", (18, 88), (82, 88), 3)])
+    elif shape == "balloon":
+        string = [(50, 80), (55, 85), (46, 90), (51, 97)]
+        for a, b in zip(string, string[1:]):
+            fat_line(s, INK, P(*a), P(*b), 1 * u)
+        merged(color, [("poly", [(50, 74), (56, 82), (44, 82)], 1)])
+        egg = [(50 + 32 * math.sin(t), 40 - 37 * math.cos(t) * (1 if math.cos(t) > 0 else 1.05))
+               for t in (i * math.pi / 24 for i in range(48))]
+        merged(color, [("poly", egg, 0.5)])
+        curved_line(lighter(color, 0.65), [(26, 40), (27, 28), (36, 17)], 2.6)
+        face(50, 44, 1.2)
+    elif shape == "popper":
+        for col, pts in (((255, 105, 180), [(46, 44), (42, 30), (52, 22), (46, 8)]),
+                         ((60, 170, 255), [(58, 56), (70, 60), (78, 50), (93, 56)])):
+            curved_line(darker(col), pts, 4)
+            curved_line(col, pts, 2)
+        for x, y, r, col in ((64, 12, 4, GOLD), (80, 22, 5, (60, 190, 60)), (92, 36, 4, (255, 140, 0)),
+                             (62, 30, 5, (150, 70, 210)), (28, 14, 4, (60, 170, 255)), (76, 38, 4, (230, 40, 40)),
+                             (88, 74, 4, GOLD)):
+            merged(col, [("dot", x, y, r)])
+        merged(color, [("poly", [(36, 38), (64, 66), (12, 90)], 3)])
+        stripe = lighter(color, 0.6)
+        fat_line(s, stripe, P(28, 57), P(45, 74), 2.4 * u)
+        fat_line(s, stripe, P(20, 74), P(28, 82), 2.4 * u)
+        merged(GOLD, [("line", (34, 36), (66, 68), 4)])
+    elif shape == "shamrock":
+        parts = [("dot", 50, 47, 15), ("line", (50, 52), (52, 74), 3), ("line", (52, 74), (60, 90), 3.4)]
+        for a in (-math.pi / 2, math.pi * 5 / 6 + 0.12, math.pi / 6 - 0.12):
+            ca, sa = math.cos(a), math.sin(a)
+            lobes = [(50 + 29 * ca - side * 11 * sa, 46 + 29 * sa + side * 11 * ca) for side in (-1, 1)]
+            parts += [("dot", x, y, 13) for x, y in lobes] + [("poly", [(50, 46)] + lobes, 3)]
+        merged(color, parts)
+        face(50, 48)
+    elif shape == "goldpot":
+        for x, y in ((36, 24), (64, 24), (50, 16), (28, 34), (72, 34), (50, 32)):
+            merged(GOLD, [("dot", x, y, 9)])
+            circle((255, 232, 140), x - 1, y - 1, 4.5, outline=False)
+        for x in (28, 72):
+            merged(color, [("line", (x, 84), (x + (x - 50) * 0.2, 93), 4)])
+        merged(color, [("dot", 50, 64, 30), ("line", (34, 62), (66, 62), 22)])
+        merged(color, [("line", (18, 41), (82, 41), 5)])
+        curved_line(lighter(color, 0.6), [(19, 66), (20, 58), (25, 52)], 2.2)
+        face(52, 67, 1.2)
+    elif shape == "greenhat":
+        merged(color, [("poly", [(24, 16), (76, 16), (70, 74), (30, 74)], 4)])
+        pygame.draw.polygon(s, INK, [P(24.6, 52), P(75.4, 52), P(74, 68), P(26, 68)])
+        buckle = R(40, 49, 20, 22)
+        pygame.draw.rect(s, GOLD, buckle, border_radius=round(3 * u))
+        pygame.draw.rect(s, INK, R(45.5, 54.5, 9, 11), border_radius=round(1.5 * u))
+        merged(color, [("line", (12, 78), (88, 78), 6)])
+        face(50, 34)
+    elif shape == "harp":
+        neck = [(26, 14), (36, 10), (44, 22), (56, 29), (68, 24), (78, 28)]
+        for i in range(6):
+            x = 34 + 7 * i
+            top = next(a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])
+                       for a, b in zip(neck, neck[1:]) if a[0] <= x <= b[0])
+            low = 88 - (x - 26) * 60 / 52
+            pluck = 2.4 * math.sin(turn + i * 0.9) if phase else 0
+            curved_line((190, 130, 0), [(x, top), (x + pluck, (top + low) / 2), (x, low)], 1.1)
+        merged(color, [("line", a, b, 4.6) for a, b in zip(neck, neck[1:])]
+               + [("line", (26, 14), (24, 88), 4.6), ("line", (24, 88), (78, 28), 6.5), ("line", (16, 92), (42, 92), 3)])
+        merged(GOLD, [("dot", 26, 12, 6)])
+    elif shape == "horseshoe":
+        arc = [(50 + 30 * math.cos(a), 52 + 32 * math.sin(a)) for a in
+               (math.radians(-52 + i * 284 / 30) for i in range(31))]
+        merged(color, [("line", a, b, 9) for a, b in zip(arc, arc[1:])]
+               + [("line", (arc[0][0] - 3, arc[0][1]), (arc[0][0] + 5, arc[0][1]), 9),
+                  ("line", (arc[-1][0] - 5, arc[-1][1]), (arc[-1][0] + 3, arc[-1][1]), 9)])
+        for i in (3, 8, 22, 27):
+            circle(GOLD, *arc[i], 3.4)
+        face(50, 84, 0.8)
+    elif shape == "egg":
+        def half(y):  # half the egg's width at height y
+            t = (y - 52) / (46 if y < 52 else 40)
+            return 34 * math.sqrt(max(0.0, 1 - t * t))
+        shell = [(50 + 34 * math.sin(a), 52 - (46 if math.cos(a) > 0 else 40) * math.cos(a))
+                 for a in (i * math.pi / 32 for i in range(64))]
+        merged(color, [("poly", shell, 0.5)])
+        pale = lighter(color, 0.65)
+        for y0, col in ((34, pale), (78, pale)):
+            w = half(y0) - 3
+            zig = [(50 - w + 2 * w * i / 8, y0 + (3.5 if i % 2 else -3.5)) for i in range(9)]
+            for a, b in zip(zig, zig[1:]):
+                fat_line(s, col, P(*a), P(*b), 1.9 * u)
+        for x in (-12, 0, 12):
+            circle(GOLD, 50 + x, 20 + abs(x) * 0.12, 2.8, outline=False)
+        face(50, 57, 1.2)
+    elif shape == "chick":
+        for x in (40, 58):
+            for dx in (-6, 0, 6):
+                fat_line(s, (225, 120, 0), P(x, 84), P(x + dx, 95), 1.9 * u)
+        flap = 13 * math.sin(turn)
+        merged(color, [("dot", 50, 58, 30), ("dot", 50, 34, 23), ("line", (50, 14), (46, 7), 2.2),
+                       ("line", (50, 14), (55, 6), 2.2), ("line", (76, 58), (86, 50 + flap), 5),
+                       ("line", (24, 58), (14, 50 + flap), 5)])
+        circle(lighter(color, 0.55), 50, 68, 15, outline=False)
+        for x in (41, 59):
+            pygame.draw.circle(s, INK, P(x, 32), 3.6 * u)
+            pygame.draw.circle(s, WHITE, P(x - 1.1, 30.8), 1.2 * u)
+        beak = [P(44, 38), P(56, 38), P(50, 47)]
+        fat_polygon(s, (190, 95, 0), beak, 2.4 * u)
+        fat_polygon(s, (255, 150, 20), beak, 1 * u)
+    elif shape == "bunny":
+        merged(color, [("line", (36, 44), (30, 12), 8), ("line", (64, 44), (70, 12), 8), ("dot", 50, 64, 29)])
+        inner = lighter(color, 0.6)
+        for x in (-1, 1):
+            fat_line(s, inner, P(50 + 15.5 * x, 34), P(50 + 19.5 * x, 14), 3.6 * u)
+            circle(inner, 50 + 17 * x, 72, 4.5, outline=False)
+            pygame.draw.circle(s, feature, P(50 + 11 * x, 58), 3.8 * u)
+            pygame.draw.circle(s, WHITE if feature == INK else color, P(50 + 11 * x - 1.2, 56.8), 1.3 * u)
+        for x in (-3.2, 3.2):  # two front teeth
+            pygame.draw.rect(s, WHITE, R(50 + x - 3, 76, 6, 8), border_radius=round(1.5 * u))
+            pygame.draw.rect(s, dark, R(50 + x - 3, 76, 6, 8), max(1, round(u)), border_radius=round(1.5 * u))
+        curved_line(feature, [(41, 73), (45, 77), (50, 72), (55, 77), (59, 73)], 1.3)
+        fat_polygon(s, (255, 120, 160) if feature == INK else WHITE, [P(47, 67), P(53, 67), P(50, 70)], 1.5 * u)
+    elif shape == "lamb":
+        skin, wool_edge = (96, 84, 96), (150, 148, 170)
+        for x in (36, 48, 62, 74):
+            fat_line(s, skin, P(x, 74), P(x, 90), 3.6 * u)
+        wool = [("dot", 56 + 25 * math.cos(i * math.pi / 5), 54 + 17 * math.sin(i * math.pi / 5), 12) for i in range(10)]
+        merged((252, 252, 255), wool + [("line", (42, 54), (70, 54), 18)], wool_edge)
+        merged(skin, [("dot", 30, 42, 14), ("line", (30, 46), (28, 54), 11), ("line", (18, 38), (10, 42), 4),
+                      ("line", (42, 38), (50, 42), 4)], INK)
+        merged((252, 252, 255), [("dot", x, y, 6) for x, y in ((23, 28), (31, 25), (38, 29))], wool_edge)
+        for x in (24, 34):
+            pygame.draw.circle(s, WHITE, P(x, 43), 3.6 * u)
+            pygame.draw.circle(s, INK, P(x, 43.5), 2 * u)
+        curved_line(WHITE, [(24, 54), (29, 57.5), (34, 54)], 1.1)
+        merged(color, [("poly", [(34, 70), (22, 64), (22, 76)], 1.6), ("poly", [(34, 70), (46, 64), (46, 76)], 1.6)])
+        merged(color, [("dot", 34, 70, 3.6)])
+    elif shape == "basket":
+        hoop = [(50 + 34 * math.cos(a), 52 - 42 * math.sin(a)) for a in (i * math.pi / 20 for i in range(21))]
+        merged(color, [("line", a, b, 2.6) for a, b in zip(hoop, hoop[1:])])
+        for x, y, col in ((32, 46, (255, 120, 180)), (68, 46, (90, 180, 255)), (50, 41, GOLD)):
+            pygame.draw.ellipse(s, darker(col), R(x - 13, y - 17, 26, 34))
+            pygame.draw.ellipse(s, col, R(x - 10.6, y - 14.6, 21.2, 29.2))
+            for dx in (-5, 0, 5):
+                circle(lighter(col, 0.7), x + dx, y - 4, 1.8, outline=False)
+        merged(color, [("poly", [(16, 58), (84, 58), (74, 90), (26, 90)], 3)])
+        weave = lighter(color, 0.5)
+        for row, y in enumerate((68, 77, 86)):
+            for i in range(6):
+                x = 23 + i * 10 + (5 if row % 2 else 0)
+                if abs(x + 2.5 - 50) < 31 - row * 3:
+                    fat_line(s, weave, P(x, y), P(x + 5, y), 1.5 * u)
+        merged(color, [("line", (14, 57), (86, 57), 4)])
+    elif shape == "pumpkin":
+        merged((70, 150, 60), [("line", (50, 24), (54, 9), 4)])
+        for x, w in ((27, 19), (73, 19), (39, 19), (61, 19), (50, 17)):
+            pygame.draw.ellipse(s, dark, R(x - w - 2.6, 18, 2 * w + 5.2, 76))
+            pygame.draw.ellipse(s, color, R(x - w, 20.6, 2 * w, 70.8))
+        glow, edge = lighter((255, 236, 130), 0.8 * abs(math.sin(turn / 2))), INK
+        for x in (-1, 1):
+            eye = [P(50 + 17 * x, 42), P(50 + 24 * x, 53), P(50 + 10 * x, 53)]
+            fat_polygon(s, edge, eye, 3.4 * u)
+            fat_polygon(s, glow, eye, 1.4 * u)
+        grin = [(24, 63), (36, 69), (50, 71), (64, 69), (76, 63), (68, 77), (50, 83), (32, 77)]
+        for col, r in ((edge, 3.4), (glow, 1.4)):
+            for a, b, c, d in ((0, 1, 7, 7), (1, 2, 6, 7), (2, 3, 5, 6), (3, 4, 5, 5)):
+                fat_polygon(s, col, [P(*grin[k]) for k in (a, b, c, d)], r * u)
+        for x in (43, 57):
+            pygame.draw.rect(s, edge, R(x - 3, 69, 6, 6))
+    elif shape == "ghost":
+        body = lighter(color, 0.78) if color != WHITE else WHITE
+        merged(body, [("dot", 50, 36, 28), ("poly", [(22, 36), (78, 36), (82, 80), (18, 80)], 0.5),
+                      ("dot", 26, 83, 8.5), ("dot", 42, 84, 8.5), ("dot", 58, 84, 8.5), ("dot", 74, 83, 8.5),
+                      ("line", (22, 52), (10, 44), 5), ("line", (78, 52), (90, 44), 5)])
+        for x in (-1, 1):
+            pygame.draw.ellipse(s, INK, R(50 + 11 * x - 4.5, 28, 9, 13))
+            pygame.draw.circle(s, WHITE, P(50 + 11 * x - 1.2, 32), 1.7 * u)
+            circle(lighter(color, 0.35), 50 + 19 * x, 46, 4.5, outline=False)
+        pygame.draw.ellipse(s, INK, R(43, 45, 14, 12))
+        pygame.draw.ellipse(s, (255, 120, 140), R(46, 51, 8, 5.5))
+    elif shape == "bat":
+        for x in (-1, 1):
+            wing = [(50, 40), (50 + 16 * x, 34), (50 + 30 * x, 22), (50 + 45 * x, 32), (50 + 46 * x, 62),
+                    (50 + 38 * x, 54), (50 + 31 * x, 66), (50 + 23 * x, 57), (50 + 13 * x, 68), (50, 58)]
+            fold = 0.45 + 0.55 * abs(math.cos(turn / 2))
+            wing = [(50 + (a - 50) * fold, b - (1 - fold) * abs(a - 50) * 0.35) for a, b in wing]
+            merged(color, [("poly", wing, 1)])
+            fat_line(s, dark, P(wing[2][0], wing[2][1] + 5), P(wing[6][0], wing[6][1] - 8), 1 * u)
+        merged(color, [("dot", 50, 50, 20), ("poly", [(34, 42), (35, 22), (46, 33)], 1.4),
+                       ("poly", [(66, 42), (65, 22), (54, 33)], 1.4)])
+        face(50, 51, 1.1)
+        for x in (46.5, 53.5):
+            pygame.draw.polygon(s, WHITE, [P(x - 2, 58), P(x + 2, 58), P(x, 63)])
+    elif shape == "witchhat":
+        merged(color, [("poly", [(28, 74), (40, 34), (52, 14), (74, 12), (64, 26), (66, 44), (74, 74)], 2.5)])
+        band = lighter(color, 0.55)
+        pygame.draw.polygon(s, band, [P(28.5, 63), P(73, 63), P(76, 75), P(26, 75)])
+        rim = R(6, 68, 88, 22)
+        pygame.draw.ellipse(s, dark, rim.inflate(round(5 * u), round(5 * u)))
+        pygame.draw.ellipse(s, color, rim)
+        pygame.draw.polygon(s, band, [P(29, 62), P(72, 62), P(75, 74), P(26, 74)])
+        pygame.draw.rect(s, (190, 130, 0), R(41, 59, 19, 18), border_radius=round(3 * u))
+        pygame.draw.rect(s, GOLD, R(42.5, 60.5, 16, 15), border_radius=round(2.5 * u))
+        pygame.draw.rect(s, band, R(46.5, 64.5, 8, 7), border_radius=round(1.5 * u))
+        face(53, 47, 0.9)
+    elif shape == "cat":
+        sway = 7 * math.sin(turn)
+        tail = [(72 + 17 * math.sin(t * 2.2) + sway * t * t, 88 - 40 * t) for t in (i / 14 for i in range(15))]
+        merged(color, [("line", a, b, 4) for a, b in zip(tail, tail[1:])]
+               + [("poly", [(34, 52), (66, 52), (76, 88), (24, 88)], 5)])
+        merged(color, [("dot", 50, 38, 25), ("poly", [(28, 28), (27, 8), (43, 17)], 2),
+                       ("poly", [(72, 28), (73, 8), (57, 17)], 2)])
+        for x in (-1, 1):
+            fat_polygon(s, (255, 150, 180), [P(50 + 19 * x, 21), P(50 + 20 * x, 13), P(50 + 13 * x, 17)], 0.8 * u)
+            pygame.draw.circle(s, (170, 230, 90), P(50 + 10 * x, 36), 5.6 * u)
+            pygame.draw.circle(s, INK, P(50 + 10 * x, 36), 5.6 * u, max(1, round(1.2 * u)))
+            pygame.draw.ellipse(s, INK, R(50 + 10 * x - 1.8, 32, 3.6, 8))
+            for dy in (-3, 3):
+                fat_line(s, feature, P(50 + 16 * x, 47 + dy * 0.4), P(50 + 31 * x, 46 + dy * 1.5), 0.8 * u)
+            merged(color, [("dot", 50 + 11 * x, 89, 6)])
+        curved_line(feature, [(43, 48), (46, 52), (50, 48), (54, 52), (57, 48)], 1.2)
+        fat_polygon(s, (255, 120, 160), [P(48, 45), P(52, 45), P(50, 47)], 1.3 * u)
     return smooth_down(s, (size, size))
+
+
+STAMP_POP, STAMP_SHOW = 0.3, 1.5   # seconds: popping in, and the whole performance
+STAMP_FRAMES = 10                  # pictures per turn of a stamp's moving parts
+LIVE_STAMPS = 8                    # most stamps performing at once
+# How many times each stamp's moving parts go round during its performance.
+STAMP_CYCLES = {"flower": 3, "sun": 4, "fish": 5, "car": 6, "train": 4, "butterfly": 5, "tree": 4, "present": 1,
+                "candycane": 3, "firework": 3, "clock": 2, "harp": 6, "chick": 5, "pumpkin": 4, "bat": 6, "cat": 2}
+
+
+def stamp_phase(shape, p):
+    """Where a stamp's moving parts are when it is p (0 to 1) through its performance."""
+    if shape == "smiley":
+        return 0.5 if 0.1 < p < 0.8 else 0.0
+    return p * STAMP_CYCLES.get(shape, 0) % 1
+
+
+def stamp_motion(shape, p):
+    """How a stamp moves as it lands, p (0 to 1) through its performance.
+
+    Returns (dx, dy, degrees, stretch x, stretch y), with dx and dy in stamp
+    sizes. Everything ends back at rest.
+    """
+    fade = 1 - p
+    ease = p * p * (3 - 2 * p)
+    arc = math.sin(math.pi * p)
+
+    def wobble(n):
+        return math.sin(2 * math.pi * n * p) * fade
+
+    def hop(n):
+        return -abs(math.sin(math.pi * n * p)) * (1 - 0.6 * p)
+
+    if shape in ("star", "horseshoe", "witchhat"):       # a somersault
+        return 0, -0.3 * arc, -360 * ease, 1, 1
+    if shape == "heart":                                 # lub-dub, lub-dub
+        k = 1 + 0.2 * math.sin(4 * math.pi * p) ** 2 * (1 - 0.4 * p)
+        return 0, 0, 0, k, k
+    if shape in ("smiley", "pumpkin"):                   # shaking with laughter
+        k = 0.07 * wobble(5)
+        return 0, -k / 2, 9 * wobble(2.5), 1 - k, 1 + k
+    if shape in ("flower", "sun"):
+        k = 1 + 0.1 * arc
+        return 0, 0, 0, k, k
+    if shape == "fish":                                  # a swim round
+        return 0.22 * math.sin(2 * math.pi * p), 0.06 * wobble(3), 8 * wobble(2), 1, 1
+    if shape in ("car", "train"):                        # drives off and back
+        return 0.24 * math.sin(2 * math.pi * p) * (1 - 0.3 * p), 0.012 * wobble(12), 0, 1, 1
+    if shape in ("butterfly", "bat", "ghost", "balloon"):  # floats up and down again
+        return 0.1 * math.sin(4 * math.pi * p), -0.3 * arc, 7 * wobble(2), 1, 1
+    if shape == "rocket":                                # rumbles, lifts off, lands
+        if p < 0.2:
+            return 0.02 * math.sin(p * 170), 0, 0, 1, 1
+        q = (p - 0.2) / 0.8
+        return 0, -0.75 * math.sin(math.pi * q) ** 1.5, 0, 1, 1
+    if shape == "bell":                                  # swings from the top
+        a = 24 * wobble(3)
+        return 0.4 * math.sin(math.radians(a)), 0.4 * (math.cos(math.radians(a)) - 1), a, 1, 1
+    if shape in ("snowman", "bunny", "chick", "partyhat", "lamb", "goldpot"):  # hops
+        n, h = {"snowman": (2, 0.2), "bunny": (3, 0.32), "lamb": (2, 0.3), "goldpot": (3, 0.08)}.get(shape, (3, 0.18))
+        k = 0.12 * max(0.0, math.cos(2 * math.pi * n * p)) * fade * (p > 0.02)  # squash on landing
+        return 0, h * hop(n) + k / 2, 5 * wobble(n / 2), 1 + k, 1 - k
+    if shape == "present":
+        return 0, 0.1 * hop(3), 4 * wobble(4), 1, 1
+    if shape == "firework":                              # bursts out from nothing
+        k = 0.35 + 0.65 * ease_out_back(min(1.0, p / 0.35))
+        return 0, 0, 0, k, k
+    if shape == "clock":                                 # rings
+        return 0.02 * wobble(14), 0, 7 * wobble(12), 1, 1
+    if shape == "popper":                                # kicks back
+        k = max(0.0, 1 - p / 0.4)
+        return -0.14 * k * min(1.0, p * 25), 0.14 * k * min(1.0, p * 25), 0, 1, 1
+    if shape == "greenhat":                              # a tip of the hat
+        return 0, -0.24 * arc, 22 * math.sin(2 * math.pi * p) * arc, 1, 1
+    if shape in ("tree", "cat", "harp"):
+        return 0, 0, {"tree": 6, "cat": 3, "harp": 2}[shape] * wobble(2), 1, 1
+    return 0, 0, 15 * wobble(3), 1, 1                    # rocks from side to side
 
 
 def letter_outline(font):
@@ -600,50 +1134,71 @@ def draw_dashed_rect(s, color, rect, dash, width):
 
 def render_note(i, size, font=None):
     """A smiling quaver in note i's colour, with its name underneath when a font is given."""
-    S = size * 2
+    k = 3
+    S = size * k
     s = pygame.Surface((S, S), pygame.SRCALPHA)
     u = S / 100
     color = SOLFA[i][1]
     dark = darker(color)
-    ow = max(2, round(2.6 * u))
 
     def P(x, y):
         return (x * u, y * u)
 
-    # Stem and flag first, so the head sits on top.
-    stem = pygame.Rect(round(56 * u), round(8 * u), round(8 * u), round(56 * u))
-    pygame.draw.rect(s, dark, stem.inflate(ow * 2, ow * 2), border_radius=round(3 * u))
-    pygame.draw.rect(s, color, stem, border_radius=round(3 * u))
-    flag = [P(60, 8), P(78, 18), P(88, 34), P(84, 50), P(80, 36), P(70, 28), P(62, 26)]
-    pygame.draw.polygon(s, color, flag)
-    pygame.draw.polygon(s, dark, flag, ow)
-    head = pygame.Surface((round(52 * u), round(38 * u)), pygame.SRCALPHA)
-    pygame.draw.ellipse(head, color, head.get_rect())
-    pygame.draw.ellipse(head, dark, head.get_rect(), ow)
-    head = pygame.transform.rotate(head, 20)
-    s.blit(head, head.get_rect(center=P(40, 66)))
+    def curve(a, b, c, d, n=16):
+        """Points along a Bezier curve."""
+        pts = []
+        for j in range(n + 1):
+            t = j / n
+            w = ((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3)
+            pts.append(P(*(sum(q * v[axis] for q, v in zip(w, (a, b, c, d))) for axis in (0, 1))))
+        return pts
+
+    ca, sa = math.cos(-0.35), math.sin(-0.35)
+    head = []
+    for j in range(48):
+        x, y = 25 * math.cos(j * math.pi / 24), 19.5 * math.sin(j * math.pi / 24)
+        head.append(P(37 + x * ca - y * sa, 63 + x * sa + y * ca))
+    flag = (curve((59, 11), (62, 29), (90, 30), (80, 57))
+            + curve((80, 57), (82, 43), (70, 39), (59, 36)))
+
+    # Every part in the outline colour first, then every part in the note's own
+    # colour: the parts melt into one shape with a single outline round it.
+    for col, grow in ((dark, 2.8), (color, 0)):
+        fat_polygon(s, col, head, (1 + grow) * u)
+        fat_line(s, col, P(58.5, 11), P(58.5, 58), (4.2 + grow) * u)
+        fat_polygon(s, col, flag, (1.6 + grow) * u)
+    shine = lighter(color, 0.6)
+    gleam = curve((19, 63), (20, 54), (26, 50), (33, 48.5))
+    for a, b in zip(gleam, gleam[1:]):
+        fat_line(s, shine, a, b, 1.7 * u)
+    fat_line(s, shine, P(57.3, 14), P(57.3, 34), 1.1 * u)
+
     feature = WHITE if luma(color) < 90 else INK
-    for dx in (-7, 7):
-        pygame.draw.circle(s, feature, P(40 + dx, 62 - dx * 0.35), 3.4 * u)
-    pygame.draw.arc(s, feature, pygame.Rect(round(31 * u), round(62 * u), round(18 * u), round(12 * u)),
-                    math.pi + 0.5, 2 * math.pi - 0.1, max(2, round(2.4 * u)))
+    for x in (30, 46):
+        pygame.draw.circle(s, feature, P(x, 61), 3.5 * u)
+        pygame.draw.circle(s, WHITE if feature == INK else color, P(x - 1.1, 59.8), 1.1 * u)
+    smile = curve((32, 68), (35, 74.5), (41, 74.5), (44, 68))
+    for a, b in zip(smile, smile[1:]):
+        fat_line(s, feature, a, b, 1.3 * u)
     if font is not None:
         label = font.render(SOLFA[i][0], True, dark)
-        k = (14 * u) / label.get_height()
-        label = pygame.transform.smoothscale(label, (round(label.get_width() * k), round(14 * u)))
-        s.blit(label, label.get_rect(center=P(40, 92)))
+        h = round(12.5 * u)
+        label = pygame.transform.smoothscale(label, (round(label.get_width() * h / label.get_height()), h))
+        s.blit(label, label.get_rect(center=P(37, 93.7)))
     return smooth_down(s, (size, size))
 
 
 def make_icon(size):
     s = pygame.Surface((size, size), pygame.SRCALPHA)
-    pygame.draw.rect(s, (255, 250, 235), s.get_rect(), border_radius=size // 6)
+    pygame.draw.rect(s, BIRCH_DARK, s.get_rect(), border_radius=size // 5)
+    pygame.draw.rect(s, BIRCH, s.get_rect().inflate(-size // 32, -size // 32), border_radius=size // 6)
+    pygame.draw.rect(s, (255, 250, 235), s.get_rect().inflate(-size // 7, -size // 7), border_radius=size // 8)
     cx, cy = size / 2, size * 0.62
-    band = size * 0.05
+    band = size * 0.045
     for i, col in enumerate(RAINBOW):
-        pygame.draw.circle(s, col, (cx, cy), size * 0.44 - i * band,
+        pygame.draw.circle(s, col, (cx, cy), size * 0.4 - i * band,
                            draw_top_left=True, draw_top_right=True)
-    pygame.draw.circle(s, (255, 250, 235), (cx, cy), size * 0.44 - 7 * band,
+    pygame.draw.circle(s, (255, 250, 235), (cx, cy), size * 0.4 - 7 * band,
                        draw_top_left=True, draw_top_right=True)
     train = make_train_sprite(round(size * 0.6))
     s.blit(train, train.get_rect(center=(cx, size * 0.74)))
@@ -769,39 +1324,76 @@ class Sounds:
 
         # A noise for every stamp.
         stamp = {}
-        stamp["star"] = seq([(i * 0.07, bell(semi(st, 1046.5), 0.5, 9))
-                             for i, st in enumerate((0, 4, 7, 12))], 0.8)
-        thump, t = sweep(120, 55, 0.18)
-        thump *= np.exp(-t * 16)
-        stamp["heart"] = seq([(0, thump), (0.2, thump * 0.8)], 0.42)
-        chirps = []
-        for i, base in enumerate((950, 900, 850, 800)):
-            w, t = sweep(base, base * 1.35, 0.07)
-            chirps.append((i * 0.09, w * np.sin(np.pi * t / 0.07)))
-        stamp["smiley"] = seq(chirps, 0.4)
-        stamp["flower"] = seq([(i * 0.05, bell(semi(st), 0.6, 6))
-                               for i, st in enumerate((24, 21, 19, 16, 14, 12))], 0.9)
-        t = self._t(0.8)
-        stamp["sun"] = (sum(np.sin(tau * semi(st) * t) for st in (0, 4, 7, 12))
-                        * np.minimum(1, t / 0.15) * np.exp(-np.maximum(0, t - 0.15) * 5))
+
+        def hum(f, dur, parts=(1, 0.6, 0.35, 0.2)):
+            """A voice-like tone following the pitch curve f (one value per sample)."""
+            phase = tau * np.cumsum(f) / self.rate
+            return sum(v * np.sin((i + 1) * phase) for i, v in enumerate(parts))
+
+        def swell(dur, attack=0.03, release=0.1):
+            t = self._t(dur)
+            return np.minimum(1, t / attack) * np.clip((dur - t) / release, 0, 1)
+
+        def burst(dur, smooth, decay):
+            return noise(int(self.rate * dur), smooth) * np.exp(-self._t(dur) * decay)
+
+        def chord(sts, dur):
+            t = self._t(dur)
+            w = sum(np.sin(tau * semi(st, 392) * t) + 0.4 * np.sin(2 * tau * semi(st, 392) * t)
+                    for st in sts)
+            return w * np.minimum(1, t / 0.02) * np.clip((dur - t) / (dur * 0.4), 0, 1)
+
+        stamp["star"] = seq([(i * 0.06, bell(semi(st, 1046.5), 0.7, 7))
+                             for i, st in enumerate((0, 4, 7, 12, 16, 19, 24))], 1.15)
+        w, t = sweep(135, 48, 0.2)
+        thump = (w + 0.4 * np.sin(2 * tau * 60 * t)) * np.exp(-t * 14) * np.minimum(1, t / 0.004)
+        stamp["heart"] = seq([(0.3 + at, thump * v) for at, v in ((0, 1), (0.16, 0.7), (0.6, 0.9), (0.76, 0.6))]
+                             + [(0.3, 0.25 * chord((0, 4, 7), 1.0))], 1.4)
+        giggle = []
+        for i, f in enumerate((620, 700, 640, 740, 660, 560)):
+            t = self._t(0.1)
+            giggle.append((0.13 * i, (hum(f + 160 * np.sin(np.pi * t / 0.1), 0.1) + 0.15 * noise(len(t), 2))
+                           * np.sin(np.pi * t / 0.1)))
+        stamp["smiley"] = seq(giggle, 0.85)
+        stamp["flower"] = seq([(i * 0.07, bell(semi(st, 392), 0.9, 4.5))
+                               for i, st in enumerate((0, 4, 7, 11, 12, 16, 19))], 1.3)
+        t = self._t(1.3)
+        stamp["sun"] = (sum(np.sin(tau * semi(st, 261.6) * t * (1 + d)) for st in (0, 4, 7, 12, 16) for d in (0, 0.004))
+                        * swell(1.3, 0.35, 0.7)
+                        + seq([(0.3 + i * 0.1, 1.6 * bell(semi(st, 1046.5), 0.5, 9)) for i, st in enumerate((7, 12, 16))], 1.3))
         bubbles = []
-        for i in range(3):
-            w, t = sweep(300 + 150 * i, 1300 + 200 * i, 0.06, 2)
-            bubbles.append((i * 0.09, w * np.sin(np.pi * t / 0.06)))
-        stamp["fish"] = seq(bubbles, 0.3)
-        t = self._t(0.13)
-        beep = sum(np.sin(tau * 520 * k * t) / k for k in (1, 3, 5)) * np.minimum(1, t / 0.01) \
-            * np.clip((0.13 - t) / 0.02, 0, 1)
-        stamp["car"] = seq([(0, beep), (0.19, beep)], 0.34)
-        t = self._t(0.45)
-        stamp["train"] = (sum(np.sin(tau * f0 * t) for f0 in (587, 740, 880))
-                          * np.minimum(1, t / 0.03) * np.clip((0.45 - t) / 0.12, 0, 1))
-        t = self._t(0.4)
-        stamp["butterfly"] = (np.sin(tau * 1500 * t) * (0.5 + 0.5 * np.sin(tau * 22 * t))
-                              * np.sin(np.pi * t / 0.4))
-        w, t = sweep(150, 1400, 0.7, 1.5)
-        stamp["rocket"] = (w + 0.6 * noise(len(t), 3)) * np.minimum(1, t / 0.1) \
-            * np.clip((0.7 - t) / 0.25, 0, 1)
+        for i, f in enumerate((320, 520, 410, 640, 480, 760)):
+            w, t = sweep(f, f * 2.6, 0.08, 1.8)
+            bubbles.append((i * 0.13 + rng.uniform(0, 0.03), w * np.sin(np.pi * t / 0.08)))
+        swish = noise(int(self.rate * 0.5), 18) * np.sin(np.pi * self._t(0.5) / 0.5)
+        stamp["fish"] = seq([(0, 1.2 * swish)] + bubbles, 0.95)
+        # Car: a cheerful engine revving up, then beep beep.
+        t = self._t(0.95)
+        revs = 62 + 75 * np.sin(np.pi * np.minimum(1, t / 0.8)) ** 1.5
+        engine = hum(revs, 0.95, (1, 0.8, 0.7, 0.5, 0.35, 0.25)) * (0.75 + 0.25 * np.sin(tau * 26 * t))
+        engine = (engine + 0.35 * noise(len(t), 10)) * swell(0.95, 0.05, 0.3)
+        t = self._t(0.12)
+        beep = sum(np.sin(tau * f * k * t) / k for f in (440, 554) for k in (1, 3, 5)) * swell(0.12, 0.01, 0.02)
+        stamp["car"] = seq([(0, 0.9 * engine), (0.85, 1.1 * beep), (1.02, 1.1 * beep)], 1.18)
+        # Train: chuff-chuff-chuff-chuff and a two-note whistle.
+        chuffs = [(0.2 * i, 1.6 * burst(0.17, 7, 20) * (1 if i % 2 == 0 else 0.7)) for i in range(6)]
+        whistles = []
+        for at, dur in ((0.25, 0.16), (0.48, 0.55)):
+            t = self._t(dur)
+            vib = 1 + 0.008 * np.sin(tau * 6 * t)
+            whistles.append((at, sum(np.sin(tau * np.cumsum(f0 * vib) / self.rate) for f0 in (587, 740, 880))
+                             * swell(dur, 0.03, 0.1)))
+        stamp["train"] = seq(chuffs + [(at, 0.55 * w) for at, w in whistles], 1.25)
+        flutter = [(i * 0.075, 0.8 * burst(0.06, 9, 40)) for i in range(10)]
+        stamp["butterfly"] = seq(flutter + [(0.1 + i * 0.1, 0.6 * bell(semi(st, 1046.5), 0.5, 9))
+                                            for i, st in enumerate((0, 7, 4, 12, 9, 16))], 1.2)
+        # Rocket: the engine catches, roars away and fades.
+        t = self._t(1.5)
+        roar = np.convolve(noise(len(t), 40), np.ones(12) / 12, mode="same") * 5 + 0.7 * noise(len(t), 7)
+        rumble = np.sin(tau * np.cumsum(48 + 22 * t) / self.rate) * 0.5
+        rise = 0.22 * np.sin(tau * np.cumsum(180 + 900 * np.clip(t - 0.35, 0, 2) ** 1.4) / self.rate) * np.clip(t - 0.35, 0, 1)
+        stamp["rocket"] = (roar + rumble + rise) * np.minimum(1, 0.25 + t / 0.4) * np.minimum(1, t / 0.02) \
+            * np.clip((1.5 - t) / 0.7, 0, 1)
         # Christmas stamps.
         stamp["tree"] = seq([(i * 0.06, bell(semi(st, 1046.5), 0.6, 8))
                              for i, st in enumerate((12, 7, 4, 0, 4, 7, 12))], 1.0)
@@ -809,11 +1401,6 @@ class Sounds:
         boof = (boof + 0.5 * noise(len(t), 12)) * np.exp(-t * 14)
         stamp["snowman"] = seq([(0, boof), (0.16, boof * 0.7), (0.3, boof * 0.5)], 0.55)
 
-        def chord(sts, dur):
-            t = self._t(dur)
-            w = sum(np.sin(tau * semi(st, 392) * t) + 0.4 * np.sin(2 * tau * semi(st, 392) * t)
-                    for st in sts)
-            return w * np.minimum(1, t / 0.02) * np.clip((dur - t) / (dur * 0.4), 0, 1)
         stamp["present"] = seq([(0, chord((0, 4, 7), 0.12)), (0.16, chord((5, 9, 12), 0.5))], 0.7)
         w, t = sweep(500, 1600, 0.35, 0.8)
         stamp["candycane"] = w * np.sin(np.pi * t / 0.35)
@@ -822,8 +1409,82 @@ class Sounds:
                    * np.exp(-self._t(0.25) * 40))
                   for i in range(10)]
         stamp["bell"] = seq(jingle, 0.8)
+
+        # New Year.
+        w, t = sweep(500, 1900, 0.35)
+        crackle = [(0.42 + rng.uniform(0, 0.4), burst(0.04, 2, 90) * 0.5) for _ in range(14)]
+        stamp["firework"] = seq([(0, 0.3 * w * np.sin(np.pi * t / 0.35)), (0.36, 2.2 * burst(0.5, 14, 9))]
+                                + crackle, 0.95)
+        stamp["clock"] = seq([(0, 0.6 * bell(1900, 0.05, 80)), (0.18, 0.6 * bell(1500, 0.05, 80)),
+                              (0.36, bell(semi(-12), 0.9, 4)), (0.36, 0.5 * bell(semi(-5), 0.9, 5))], 1.25)
+        stamp["partyhat"] = seq([(0, chord((0,), 0.1)), (0.11, chord((4,), 0.1)), (0.22, chord((7, 12, 16), 0.45))], 0.7)
+        t = self._t(0.4)
+        squeak = np.sin(tau * np.cumsum(700 + 500 * t / 0.4 + 90 * np.sin(tau * 14 * t)) / self.rate)
+        stamp["balloon"] = seq([(0, 0.6 * squeak * np.sin(np.pi * t / 0.4)), (0.42, 2 * burst(0.12, 5, 40))], 0.56)
+        stamp["popper"] = seq([(0, 2.4 * burst(0.15, 6, 30))]
+                              + [(0.08 + 0.06 * i, 0.5 * bell(semi(st, 1046.5), 0.35, 12))
+                                 for i, st in enumerate((12, 7, 16, 9, 14))], 0.75)
+        # St Patrick's Day.
+        stamp["shamrock"] = seq([(i * 0.09, bell(semi(st), 0.3, 11))
+                                 for i, st in enumerate((7, 9, 11, 12, 11, 9, 7, 4, 7))], 1.1)
+        stamp["goldpot"] = seq([(0.06 * i + rng.uniform(0, 0.03), bell(rng.uniform(2600, 4200), 0.3, 16))
+                                for i in range(9)], 0.85)
+        t1, t2 = self._t(0.16), self._t(0.32)
+        stamp["greenhat"] = seq([(0, np.sin(tau * np.cumsum(900 + 700 * t1 / 0.16) / self.rate) * swell(0.16)),
+                                 (0.2, np.sin(tau * np.cumsum(1700 - 900 * t2 / 0.32) / self.rate) * swell(0.32))], 0.54)
+        stamp["harp"] = seq([(i * 0.055, bell(semi(st, 392), 0.8, 5))
+                             for i, st in enumerate((0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24))], 1.4)
+        stamp["horseshoe"] = seq([(at, bell(f, 0.09, 45) + 0.4 * burst(0.09, 8, 60))
+                                  for at, f in ((0, 820), (0.13, 620), (0.34, 820), (0.47, 620))], 0.58)
+        # Easter.
+        w, t = sweep(300, 900, 0.3, 0.7)
+        stamp["egg"] = seq([(0, burst(0.05, 2, 70)), (0.08, burst(0.05, 2, 70)),
+                            (0.16, 0.7 * w * np.sin(np.pi * t / 0.3))], 0.48)
+        w, t = sweep(2300, 3300, 0.07, 0.6)
+        cheep = w * np.sin(np.pi * t / 0.07)
+        stamp["chick"] = seq([(0, cheep), (0.11, cheep), (0.3, cheep)], 0.38)
+        w, t = sweep(180, 620, 0.17, 1.4)
+        hop = w * np.sin(np.pi * t / 0.17)
+        stamp["bunny"] = seq([(0, hop), (0.2, hop), (0.4, hop)], 0.58)
+        t = self._t(0.7)
+        stamp["lamb"] = (hum(430 - 60 * t / 0.7 + 14 * np.sin(tau * 9 * t), 0.7, (0.6, 1, 0.8, 0.5, 0.3))
+                         * (0.65 + 0.35 * np.sin(tau * 9 * t)) * swell(0.7, 0.05, 0.2))
+        stamp["basket"] = seq([(0, 0.5 * burst(0.2, 3, 14))] + [(0.1 + i * 0.08, bell(semi(st), 0.4, 9))
+                                                                for i, st in enumerate((12, 16, 19, 24))], 0.8)
+        # Halloween: silly rather than scary.
+        ho = []
+        for i, f in enumerate((230, 205, 180)):
+            t = self._t(0.15)
+            ho.append((i * 0.19, hum(f - 40 * t / 0.15, 0.15) * np.sin(np.pi * t / 0.15)))
+        stamp["pumpkin"] = seq(ho, 0.55)
+        t = self._t(0.95)
+        stamp["ghost"] = (hum(420 + 260 * np.sin(np.pi * t / 0.95) + 16 * np.sin(tau * 6 * t), 0.95, (1, 0.15))
+                          * swell(0.95, 0.15, 0.35))
+        w, t = sweep(2600, 3600, 0.06)
+        stamp["bat"] = seq([(i * 0.09, 1.6 * burst(0.07, 14, 45)) for i in range(4)]
+                           + [(0.4, 0.4 * w * np.sin(np.pi * t / 0.06)), (0.49, 0.4 * w * np.sin(np.pi * t / 0.06))], 0.58)
+        w, t = sweep(300, 1500, 0.4, 2)
+        stamp["witchhat"] = seq([(0, 0.6 * w * np.sin(np.pi * t / 0.4))]
+                                + [(0.3 + i * 0.05, 0.7 * bell(semi(st, 1046.5), 0.4, 11))
+                                   for i, st in enumerate((3, 6, 9, 12, 15))], 0.95)
+        t = self._t(0.6)
+        stamp["cat"] = (hum(520 + 330 * np.sin(np.pi * np.minimum(1, t / 0.5)) - 120 * t / 0.6, 0.6, (1, 0.7, 0.4, 0.15))
+                        * swell(0.6, 0.06, 0.25))
         for name, wave in stamp.items():
-            self.snd["stamp_" + name] = self._make(wave, 0.4)
+            # A touch of room around each one, so they don't sound dry.
+            wet = np.concatenate([wave, np.zeros(int(self.rate * 0.16))])
+            for delay, level in ((0.037, 0.22), (0.071, 0.14), (0.127, 0.08)):
+                d = int(self.rate * delay)
+                wet[d:d + len(wave)] += level * wave
+            # Even out how loud they are, going by the loudest twentieth of a second,
+            # and soften both ends so nothing clicks.
+            n = self.rate // 20
+            loud = np.sqrt(np.max(np.convolve(wet ** 2, np.ones(n) / n, mode="valid")))
+            wet = 0.6 * np.tanh(wet / loud * 0.17 / 0.6)
+            edge = self.rate // 500
+            wet[:edge] *= np.linspace(0, 1, edge)
+            wet[-edge:] *= np.linspace(1, 0, edge)
+            self.snd["stamp_" + name] = self._make(wet, np.max(np.abs(wet)))
 
     def solfa(self, i):
         if self.ok:
@@ -903,10 +1564,10 @@ class SystemVolume:
 
 class App:
     def __init__(self, screen, sounds, voice=True, windowed=False, window=None, mouse_scale=1.0,
-                 volume=None, christmas=None):
+                 volume=None, season="auto"):
         self.screen = screen
-        self.christmas = is_christmas_season() if christmas is None else christmas
-        self.stamps = STAMPS + CHRISTMAS_STAMPS if self.christmas else list(STAMPS)
+        self.season = current_season() if season == "auto" else season
+        self.stamps = STAMPS + (SEASONS[self.season]["stamps"] if self.season else [])
         self.volume = volume if volume is not None else SystemVolume()
         self.volume_osd = None      # (level, muted, shown until)
         self.volume_repeat_at = 0.0
@@ -935,7 +1596,7 @@ class App:
         self.color_i = 0
         self.size_i = 1
         self.stamp_i = 0
-        self.bounces = {}     # toolbar button name -> time it was last bounced
+        self.bounces = {}     # tool name or stamp number -> time it was last bounced
         self.notes = []       # musical notes: dict(pos (canvas-local), i, size, played)
         self.note_i = 0       # which note of the scale the next tap adds
         self.note_under = None  # note the pointer is on while dragging, so it plays once
@@ -947,7 +1608,9 @@ class App:
         self.chuff_travel = 0.0
         self.smoke_travel = 0.0
 
-        self.anims = []       # [surface, canvas-local centre, start time]
+        self.anims = []       # stamps landing: dict(surf (at rest), img, pos (canvas-local), start, show, ...)
+        self.frame_cache = {}   # pictures of stamps with their parts moved
+        self.bubbles = []     # [x, y, life, max_life, radius]
         self.confetti = []    # [x, y, vx, vy, life, max_life, colour, radius]
         self.smoke = []       # [x, y, vx, vy, life, max_life, radius]
         self.twinkles = []    # [x, y, life, max_life, radius, colour, angle]
@@ -987,6 +1650,10 @@ class App:
 
         self.stamp_cache = {}
         self.ui_cache = {}
+        self.lift = {}        # button -> how raised it is, 0 (flat) to 1 (picked)
+        self.last_button = {}  # button -> cache key of the picture it last showed
+        self.build_until = 0.0
+        self.frame = self._make_frame()
         self.puff_cache = {}
         self.puff = self._make_puff()
         self.font = pygame.font.Font(None, max(26, self.H // 30))
@@ -998,9 +1665,9 @@ class App:
         self.TOOL_W = round(max(96 * S, min(150 * S, W // 13)))
         self.BAR_H = round(max(90 * S, min(130 * S, H // 9)))
         avail = H - self.BAR_H
-        # At Christmas a second stamp column sits between the canvas and the
+        # In season a second stamp column sits between the canvas and the
         # usual stamps, so the everyday stamps keep their place and size.
-        right = 2 * self.TOOL_W if self.christmas else self.TOOL_W
+        right = 2 * self.TOOL_W if self.season else self.TOOL_W
         self.canvas_rect = pygame.Rect(self.TOOL_W, 0, W - self.TOOL_W - right, avail)
 
         def column(n, x0):
@@ -1013,9 +1680,9 @@ class App:
         self.tool_buttons = list(zip(TOOLS, rects))
         self.stamp_size, rects = column(len(STAMPS), W - self.TOOL_W)
         self.stamp_buttons = list(zip(range(len(STAMPS)), rects))
-        if self.christmas:
+        if self.season:
             # Same button size as the everyday stamps, spread down the column.
-            n, b = len(CHRISTMAS_STAMPS), self.stamp_size
+            n, b = len(self.stamps) - len(STAMPS), self.stamp_size
             gap = (avail - b * n) / (n + 1)
             x = W - 2 * self.TOOL_W + (self.TOOL_W - b) // 2
             self.stamp_buttons += [(len(STAMPS) + i, pygame.Rect(x, round(gap * (i + 1) + b * i), b, b))
@@ -1024,7 +1691,9 @@ class App:
         spacing = W / len(PALETTE)
         cy = H - self.BAR_H / 2
         self.swatch_r = min(self.BAR_H * 0.3, spacing * 0.36)
-        self.swatches = [(spacing * (i + 0.5), cy) for i in range(len(PALETTE))]
+        # Drawn a touch in from the ends, so the first and last fit inside the tray.
+        m = 10 * S
+        self.swatches = [(m + (W - 2 * m) * (i + 0.5) / len(PALETTE), cy) for i in range(len(PALETTE))]
         self.swatch_spacing = spacing
 
     @property
@@ -1080,6 +1749,7 @@ class App:
             elif e.button == 3:
                 if self.tool == "stamp":
                     self.stamp_i = (self.stamp_i + 1) % len(self.stamps)
+                self.bounces[self.stamp_i] = self.now
                 self.tool = "stamp"
                 self.sounds.play("click")
         elif t == pygame.MOUSEBUTTONUP:
@@ -1138,6 +1808,8 @@ class App:
             return
         self.drawing = True
         self.prev = pos
+        if self.tool != "stamp":
+            self.commit_anims()  # new paint goes on top of stamps still landing
         if self.tool not in ("bucket", "text"):
             self.push_undo()
         if self.tool in ("brush", "eraser"):
@@ -1198,6 +1870,8 @@ class App:
     def click_ui(self, pos):
         for name, rect in self.tool_buttons:
             if rect.collidepoint(pos):
+                if name in ("clear", "undo"):
+                    self.bounces[name] = self.now
                 if name == "clear":
                     self.clear()
                 elif name == "undo":
@@ -1214,6 +1888,7 @@ class App:
                     self.sounds.play("click")
                 else:
                     self.tool = name
+                    self.bounces[name] = self.now
                     if name == "music":
                         self.sounds.solfa(self.note_i)
                     else:
@@ -1224,6 +1899,7 @@ class App:
             if rect.collidepoint(pos):
                 self.tool = "stamp"
                 self.stamp_i = i
+                self.bounces[i] = self.now
                 self.sounds.play("stamp_" + self.stamps[i])
                 return
         if pos[1] > self.H - self.BAR_H:
@@ -1319,7 +1995,13 @@ class App:
         surf = self.stamp_surface(shape, color, size)
         if rot:
             surf = pygame.transform.rotozoom(surf, rot, 1)
-        self.anims.append([surf, self.to_canvas(pos), self.now])
+        # Keys can stamp in the middle of a brush stroke: then it only pops in, so
+        # it doesn't end up on top of paint that came after it.
+        show = STAMP_POP if self.drawing and self.tool != "stamp" else STAMP_SHOW
+        self.anims.append(dict(surf=surf, img=self.stamp_surface(shape, color, size), pos=self.to_canvas(pos),
+                               start=self.now, show=show, shape=shape, color=color, size=size, rot=rot, puffs=0))
+        for old in self.anims[:-LIVE_STAMPS]:
+            old["show"] = 0
         self.last_stamp_pos = pos
         self.dirty = True
         for _ in range(16):
@@ -1331,6 +2013,124 @@ class App:
         if self.now - self.last_pop > 0.05:
             self.last_pop = self.now
             self.sounds.play("stamp_" + shape)
+
+    def landing(self, anim):
+        """How far a landing stamp is through its performance (below 0: still popping in)."""
+        return (self.now - anim["start"] - STAMP_POP) / (STAMP_SHOW - STAMP_POP)
+
+    def draw_landing_stamps(self):
+        fresh = 1  # new pictures of moving parts to draw this frame; the rest wait a turn
+        for anim in self.anims:
+            shape, p = anim["shape"], self.landing(anim)
+            x, y = self.canvas_rect.x + anim["pos"][0], self.canvas_rect.y + anim["pos"][1]
+            if p < 0:
+                k = max(0.01, ease_out_back(min(1.0, (self.now - anim["start"]) / STAMP_POP)))
+                if shape == "firework":
+                    k *= 0.35  # it bursts open afterwards
+                w, h = anim["surf"].get_size()
+                img = pygame.transform.smoothscale(anim["surf"], (max(1, round(w * k)), max(1, round(h * k))))
+                self.screen.blit(img, img.get_rect(center=(x, y)))
+                continue
+            p = min(1.0, p)
+            frame = round(stamp_phase(shape, p) * STAMP_FRAMES) % STAMP_FRAMES
+            key = (shape, anim["color"], anim["size"], frame)
+            img = self.frame_cache.get(key)
+            if frame == 0:
+                img = self.stamp_surface(shape, anim["color"], anim["size"])
+            elif img is None and fresh:
+                fresh -= 1
+                if len(self.frame_cache) > 120:
+                    self.frame_cache.clear()
+                img = self.frame_cache[key] = render_stamp(shape, anim["color"], anim["size"], frame / STAMP_FRAMES)
+            if img is None:
+                img = anim["img"]
+            anim["img"] = img
+            dx, dy, deg, sx, sy = stamp_motion(shape, p)
+            size = anim["size"]
+            if shape == "rocket":
+                self.draw_rocket_fire(x + dx * size, y + dy * size, size, anim["rot"], p)
+            if abs(sx - 1) > 0.004 or abs(sy - 1) > 0.004:
+                img = pygame.transform.smoothscale(img, (max(1, round(size * sx)), max(1, round(size * sy))))
+            deg += anim["rot"]
+            if abs(deg) > 0.2:
+                img = pygame.transform.rotozoom(img, deg, 1)
+            self.screen.blit(img, img.get_rect(center=(x + dx * size, y + dy * size)))
+
+    def draw_rocket_fire(self, x, y, size, rot, p):
+        """Flames roaring out of the back of a rocket, longest at lift-off."""
+        power = min(1.0, p / 0.12) * min(1.0, (1 - p) / 0.15)
+        length = size * power * (0.42 + 0.08 * math.sin(self.now * 55) + 0.05 * math.sin(self.now * 83))
+        ca, sa = math.cos(math.radians(-rot)), math.sin(math.radians(-rot))
+
+        def P(px, py):
+            return x + px * ca - py * sa, y + px * sa + py * ca
+        base = size * 0.26
+        for col, w, k in (((255, 110, 20), 0.12, 1.0), ((255, 180, 20), 0.085, 0.75), ((255, 244, 150), 0.05, 0.45)):
+            if length * k > 2:
+                fat_polygon(self.screen, col, [P(-size * w, base), P(size * w, base), P(0, base + length * k)],
+                            size * 0.02)
+
+    def stamp_effects(self, anim):
+        """Puffs, bubbles and sparkles that go with a stamp's performance."""
+        p = self.landing(anim)
+        if not 0 <= p < 0.95 or self.now - anim["start"] >= anim["show"]:
+            return
+        # Steady at any frame rate: up to this many bits by now.
+        due = int(p * 24) + 1 - anim["puffs"]
+        if due <= 0:
+            return
+        first = anim["puffs"] == 0
+        anim["puffs"] += due
+        due = min(due, 3)
+        S, size, shape = self.S, anim["size"], anim["shape"]
+        dx, dy, *_ = stamp_motion(shape, p)
+        x = self.canvas_rect.x + anim["pos"][0] + dx * size
+        y = self.canvas_rect.y + anim["pos"][1] + dy * size
+
+        def puff(px, py, vx, vy, r=0.05):
+            life = random.uniform(0.4, 0.8)
+            self.smoke.append([x + px * size, y + py * size, vx * size, vy * size, life, life, r * size])
+
+        def sparkle(cols, spread=0.6, n=1):
+            for _ in range(n):
+                a, d = random.uniform(0, 2 * math.pi), random.uniform(0.35, spread) * size
+                life = random.uniform(0.3, 0.6)
+                self.twinkles.append([x + d * math.cos(a), y + d * math.sin(a), life, life,
+                                      random.uniform(0.04, 0.09) * size, random.choice(cols), random.uniform(0, 1)])
+
+        def throw(cols, n, angle, spread, speed, py=0.0):
+            for _ in range(n):
+                a, v = math.radians(angle + random.uniform(-spread, spread)), random.uniform(0.5, 1) * speed * size
+                self.confetti.append([x, y + py * size, v * math.cos(a), v * math.sin(a), 0.9, 0.9,
+                                      random.choice(cols), random.uniform(0.03, 0.06) * size])
+
+        if shape == "rocket":
+            for _ in range(due if p < 0.5 else 1):
+                puff(random.uniform(-0.1, 0.1), 0.5, random.uniform(-0.9, 0.9), random.uniform(0.2, 0.7), 0.07)
+        elif shape == "car" and p < 0.75:
+            puff(-0.5, 0.2, -0.6, -0.1, 0.03)
+        elif shape == "train" and p < 0.8:
+            puff(0.24, -0.36, -0.2, -0.7, 0.06)
+        elif shape == "fish" and anim["puffs"] % 2:
+            life = random.uniform(0.7, 1.2)
+            self.bubbles.append([x + 0.42 * size, y - 0.02 * size, life, life, random.uniform(0.03, 0.08) * size])
+        elif shape in ("star", "sun", "goldpot", "horseshoe", "harp", "bell"):
+            sparkle([GOLD, (255, 236, 150)])
+            if shape == "goldpot" and p < 0.6:
+                throw([GOLD, (255, 225, 110)], 1, -90, 30, 2.6, -0.3)
+        elif shape == "heart" and anim["puffs"] % 2:
+            sparkle([anim["color"], (255, 150, 190)])
+        elif shape in ("flower", "butterfly", "shamrock", "basket", "egg"):
+            sparkle([lighter(anim["color"], 0.4), GOLD])
+        elif shape == "firework":
+            sparkle(RAINBOW + [GOLD], 0.95, 6 if first else 2)
+        elif shape in ("popper", "partyhat", "present") and first:
+            angle, spread = (-45, 28) if shape == "popper" else (-90, 50)
+            throw(RAINBOW + [(255, 105, 180)], 34 if shape == "popper" else 14, angle, spread, 5.5, -0.2)
+        elif shape == "snowman":
+            sparkle([(150, 205, 255), (205, 230, 255)])
+        elif shape in ("tree", "witchhat"):
+            sparkle([GOLD, (190, 120, 255)] if shape == "witchhat" else [GOLD, (120, 200, 255), (255, 120, 120)])
 
     # ------------------------------------------------------------ typing
     def type_key(self, key, text):
@@ -1440,6 +2240,7 @@ class App:
         box, self.text_box = self.text_box, None
         if not box or not box["text"].strip():
             return
+        self.commit_anims()
         self.push_undo()
         self.draw_text(self.canvas, box, (0, 0), final=True)
         self.dirty = True
@@ -1620,9 +2421,14 @@ class App:
         self.sounds.play("sploosh")
 
     def commit_anims(self):
-        for surf, (x, y), _ in self.anims:
-            self.canvas.blit(surf, surf.get_rect(center=(round(x), round(y))))
+        for anim in self.anims:
+            self.settle(anim)
         self.anims.clear()
+
+    def settle(self, anim):
+        """Paint a landed stamp into the picture."""
+        x, y = anim["pos"]
+        self.canvas.blit(anim["surf"], anim["surf"].get_rect(center=(round(x), round(y))))
 
     def commit_fills(self):
         for surf, box, _, _, _ in self.fills:
@@ -1985,8 +2791,9 @@ class App:
     def push_undo(self):
         """Remember the page as it looks now, including stamps and fills still animating."""
         snap = self.canvas.copy()
-        for surf, (x, y), _ in self.anims:
-            snap.blit(surf, surf.get_rect(center=(round(x), round(y))))
+        for anim in self.anims:
+            x, y = anim["pos"]
+            snap.blit(anim["surf"], anim["surf"].get_rect(center=(round(x), round(y))))
         for surf, box, _, _, _ in self.fills:
             snap.blit(surf, box)
         self.undo_stack.append((snap, list(self.railways), list(self.rainbows),
@@ -2044,14 +2851,16 @@ class App:
 
     # ------------------------------------------------------------ update
     def update(self, dt):
-        still = []
+        # Oldest first, so stamps that overlap keep their order.
+        while self.anims and self.now - self.anims[0]["start"] >= self.anims[0]["show"]:
+            self.settle(self.anims.pop(0))
         for anim in self.anims:
-            if self.now - anim[2] >= 0.3:
-                surf, (x, y), _ = anim
-                self.canvas.blit(surf, surf.get_rect(center=(round(x), round(y))))
-            else:
-                still.append(anim)
-        self.anims = still
+            self.stamp_effects(anim)
+        for b in self.bubbles:
+            b[1] -= 90 * self.S * dt
+            b[0] += math.sin(b[2] * 9 + b[4]) * 20 * self.S * dt
+            b[2] -= dt
+        self.bubbles = [b for b in self.bubbles if b[2] > 0]
         if self.fills and self.now - self.fills[0][3] >= self.fills[0][4]:
             self.commit_fills()
 
@@ -2092,6 +2901,7 @@ class App:
             self.commit_text()
             self.text_drag = None
         self.update_trains(dt)
+        self.update_lift(dt)
         # Holding a volume key keeps changing the volume, like on the desktop.
         held = self.pressed & {KEY_VOLUME_UP, KEY_VOLUME_DOWN}
         if held and self.now >= self.volume_repeat_at:
@@ -2157,13 +2967,7 @@ class App:
                     scr.blit(surf, (cr.x + x0, cr.y + yy),
                              pygame.Rect(x0 - box.x, yy - box.y, x1 - x0, min(band, bottom - yy)))
 
-        for surf, (x, y), start in self.anims:
-            k = ease_out_back(min(1.0, (self.now - start) / 0.3))
-            w, h = surf.get_size()
-            sw, sh = max(1, round(w * k)), max(1, round(h * k))
-            img = pygame.transform.smoothscale(surf, (sw, sh))
-            scr.blit(img, img.get_rect(center=(cr.x + x, cr.y + y)))
-
+        self.draw_landing_stamps()
         self.draw_notes(scr, cr.topleft, self.now)
         self.draw_trains()
         self.draw_text_ui()
@@ -2177,6 +2981,11 @@ class App:
             puff.set_alpha(round(220 * frac))
             scr.blit(puff, (x - d / 2, y - d / 2))
 
+        for x, y, life, max_life, r in self.bubbles:
+            r *= min(1.0, (max_life - life) * 6 + 0.3)
+            pygame.draw.aacircle(scr, (90, 180, 240), (x, y), r, max(2, round(2 * self.S)))
+            pygame.draw.aacircle(scr, (200, 235, 255), (x - r * 0.35, y - r * 0.35), r * 0.25)
+
         for x, y, _, _, life, max_life, col, r in self.confetti:
             pygame.draw.aacircle(scr, col, (x, y), max(1, r * life / max_life))
 
@@ -2188,6 +2997,8 @@ class App:
         self.draw_splash()
         scr.set_clip(None)
 
+        self.draw_frame()
+        self.build_until = time.perf_counter() + 0.005
         self.draw_toolbar()
         self.draw_stampbar()
         self.draw_palette()
@@ -2208,238 +3019,425 @@ class App:
         return s
 
     def _make_splash(self):
-        big = pygame.font.Font(None, max(80, self.H // 5))
-        letters = [big.render(ch, True, RAINBOW[i % len(RAINBOW)]) for i, ch in
-                   enumerate("Euan Paint")]
-        shadows = [big.render(ch, True, darker(RAINBOW[i % len(RAINBOW)], 0.45)) for i, ch in
-                   enumerate("Euan Paint")]
-        w = sum(l.get_width() for l in letters) + round(10 * self.S)
-        h = max(l.get_height() for l in letters) + round(20 * self.S)
-        title = pygame.Surface((w, h), pygame.SRCALPHA)
-        x = 0
-        for i, (l, sh) in enumerate(zip(letters, shadows)):
-            y = round((math.sin(i * 0.9) * 8 + 5) * self.S)
-            title.blit(sh, (x + round(5 * self.S), y + round(5 * self.S)))
-            title.blit(l, (x, y))
-            x += l.get_width()
+        """Fat bubble letters for the title, and the grown-ups' hint.
+
+        Each letter is (its white border and shadow, the letter itself, its width).
+        """
+        size = max(80, self.H // 4)
+        font = pygame.font.Font(None, size * 2)  # drawn at 2x, then scaled down smooth
+        ow = round(font.get_height() * 0.05)
+        letters = []
+        for i, ch in enumerate("Euan Paint"):
+            col = RAINBOW[i % len(RAINBOW)]
+            w, h = font.size(ch)
+            box = (w + 6 * ow, h + 6 * ow)
+
+            def fatten(dest, color, r, dy=0):
+                stencil = font.render(ch, True, color)
+                for a in range(48):
+                    a *= math.pi / 24
+                    dest.blit(stencil, (round(3 * ow + r * math.cos(a)), round(3 * ow + dy + r * math.sin(a))))
+                dest.blit(stencil, (3 * ow, 3 * ow + dy))
+
+            back = pygame.Surface(box, pygame.SRCALPHA)
+            fatten(back, BIRCH_DARK, 1.7 * ow, ow)
+            fatten(back, BIRCH, 1.7 * ow)
+            front = pygame.Surface(box, pygame.SRCALPHA)
+            fatten(front, darker(col, 0.62), 0.4 * ow, 0.35 * ow)
+            fatten(front, col, 0.4 * ow)
+            half = (box[0] // 2, box[1] // 2)
+            letters.append((smooth_down(back, half), smooth_down(front, half), round((w + 1.3 * ow) / 2)))
         hint = self.font.render("Grown-ups: hold Ctrl + Shift + Q for 3 seconds to exit",
                                 True, (120, 120, 130))
-        return title, hint
+        return letters, hint
 
     def draw_splash(self):
+        """The title drops in letter by letter, sits for a moment, then hops away."""
         t = self.now
         if t > 6:
             return
-        title, hint = self.splash
-        cr = self.canvas_rect
-        title.set_alpha(round(255 * max(0.0, min(1.0, 3.5 - t))))
+        letters, hint = self.splash
+        cr, S = self.canvas_rect, self.S
+        x = cr.centerx - sum(w for *_, w in letters) / 2
+        places = []
+        for i, (back, front, w) in enumerate(letters):
+            inn = min(1.0, max(0.0, (t - 0.1 - i * 0.06) / 0.45))
+            out = max(0.0, (t - 2.8 - i * 0.05) / 0.45)
+            y = cr.centery - cr.h * 0.08 + math.sin(i * 0.9) * 10 * S
+            y -= (1 - ease_out_back(inn)) * cr.h * 0.7
+            y += (out * out * 1.6 - out * 0.5) * cr.h * 0.7
+            if inn > 0 and y - back.get_height() < cr.bottom:
+                places.append((back, front, back.get_rect(center=(x + w / 2, y))))
+            x += w
+        for layer in (0, 1):  # all the borders first, so none covers a neighbour
+            for place in places:
+                self.screen.blit(place[layer], place[2])
         hint.set_alpha(round(255 * max(0.0, min(1.0, 6 - t))))
-        self.screen.blit(title, title.get_rect(center=(cr.centerx, cr.centery - cr.h * 0.08)))
-        self.screen.blit(hint, hint.get_rect(midbottom=(cr.centerx, cr.bottom - 16 * self.S)))
+        self.screen.blit(hint, hint.get_rect(midbottom=(cr.centerx, cr.bottom - 24 * S)))
 
-    def button(self, rect, selected, base=(255, 255, 255)):
-        key = ("button", rect.size, selected, base)
+    def _make_frame(self):
+        """The paintbox: wooden strips with painted trays let into them, and their
+        shadow on the paper. Returns [(surface, position)], drawn over the page."""
+        S, W, H, cr = self.S, self.W, self.H, self.canvas_rect
+        avail = H - self.BAR_H
+        right = W - cr.right
+        pieces = [(make_wood(cr.x, avail, 3), (0, 0)), (make_wood(right, avail, 8), (cr.right, 0)),
+                  (make_wood(W, self.BAR_H, 5), (0, avail))]
+        lip = max(2, round(3 * S))
+        for (s, _), edge in zip(pieces, ("left", "right", "top")):
+            # A light line along the edge next to the paper.
+            r = pygame.Rect(0, 0, s.get_width() if edge == "top" else lip,
+                            lip if edge == "top" else s.get_height())
+            if edge == "left":
+                r.right = s.get_width()
+            pygame.draw.rect(s, lighter(BIRCH, 0.55), r)
+        m = round(7 * S)
+        trays = [(pieces[0][0], pygame.Rect(m, m, self.TOOL_W - 2 * m, avail - m), TRAY),
+                 (pieces[1][0], pygame.Rect(right - self.TOOL_W + m, m, self.TOOL_W - 2 * m, avail - m), TRAY),
+                 (pieces[2][0], pygame.Rect(m, m + lip, W - 2 * m, self.BAR_H - 2 * m - lip), TRAY)]
+        if self.season:
+            trays.append((pieces[1][0], pygame.Rect(m, m, self.TOOL_W - 2 * m, avail - m),
+                          SEASONS[self.season]["tray"]))
+        for s, r, col in trays:
+            self._carve_tray(s, r, col)
+        pieces = [(s.convert(self.screen), pos) for s, pos in pieces]
+
+        # Soft shadow on the paper, and wood filling its two bottom corners.
+        d = round(14 * S)
+        for x, w, flip in ((cr.x, d, False), (cr.right - d, d, True)):
+            s = pygame.Surface((w, cr.h), pygame.SRCALPHA)
+            for i in range(d):
+                a = round(70 * (1 - i / d) ** 2)
+                pygame.draw.line(s, (90, 60, 30, a), (w - 1 - i if flip else i, 0), (w - 1 - i if flip else i, cr.h))
+            pieces.append((s, (x, 0)))
+        s = pygame.Surface((cr.w, d), pygame.SRCALPHA)
+        for i in range(d):
+            pygame.draw.line(s, (90, 60, 30, round(50 * (1 - i / d) ** 2)), (0, d - 1 - i), (cr.w, d - 1 - i))
+        pieces.append((s, (cr.x, cr.bottom - d)))
+        c = round(30 * S)
+        big = pygame.Surface((c * 3, c * 3), pygame.SRCALPHA)
+        big.fill(BIRCH)
+        pygame.draw.circle(big, lighter(BIRCH, 0.55), (c * 3, 0), c * 3)
+        pygame.draw.circle(big, (0, 0, 0, 0), (c * 3, 0), c * 3 - lip * 3)
+        corner = smooth_down(big, (c, c))
+        pieces.append((corner, (cr.x, cr.bottom - c)))
+        pieces.append((pygame.transform.flip(corner, True, False), (cr.right - c, cr.bottom - c)))
+        return pieces
+
+    def _carve_tray(self, s, rect, color):
+        """Paint a sunken, round-cornered tray into a plank."""
+        S = self.S
+        k = 2
+        w, h = rect.w * k, rect.h * k
+        radius = round(26 * S * k)
+        big = pygame.Surface((w, h), pygame.SRCALPHA)
+        full = big.get_rect()
+        pygame.draw.rect(big, BIRCH_DARK, full, border_radius=radius)
+        pygame.draw.rect(big, lighter(BIRCH, 0.6), full.move(0, round(3 * S * k)).clip(full), border_radius=radius)
+        inner = full.inflate(-round(5 * S * k), -round(5 * S * k))
+        steps = max(4, round(8 * S))
+        for i in range(steps):  # shaded at the top and sides, as if lit from above
+            f = 0.72 + 0.28 * ((i + 1) / steps) ** 0.6
+            r = inner.inflate(-i * k, 0)
+            r.y, r.h = inner.y + i * k, inner.h - i * k
+            pygame.draw.rect(big, darker(color, f), r, border_radius=max(1, radius - round(3 * S * k)))
+        s.blit(smooth_down(big, rect.size), rect)
+
+    def draw_frame(self):
+        for surf, pos in self.frame:
+            self.screen.blit(surf, pos)
+
+    def pick_color(self):
+        """The current colour, or something that shows up when that is white."""
+        return (150, 146, 160) if self.color == WHITE else self.color
+
+    def block(self, size, shape, base, picked):
+        """An empty button with its shadow: square blocks for tools, round for actions."""
+        ring = self.pick_color() if picked else None
+        key = ("block", size, shape, base, ring)
         img = self.ui_cache.get(key)
         if img is None:
-            k = 3 * self.S  # draw at 3x, then scale down for smooth corners
-            shadow = 5 * self.S
-            w, h = rect.w, rect.h + math.ceil(shadow)
-            big = pygame.Surface((round(w * 3), round(h * 3)), pygame.SRCALPHA)
-            face = pygame.Rect(0, 0, rect.w * 3, rect.h * 3)
-            radius = round(18 * k)
-            pygame.draw.rect(big, darker(base, 0.75), face.move(0, round(shadow * 3)), border_radius=radius)
-            pygame.draw.rect(big, (255, 246, 190) if selected else base, face, border_radius=radius)
-            pygame.draw.rect(big, (255, 190, 0) if selected else (200, 200, 210), face,
-                             round((6 if selected else 3) * k), border_radius=radius)
-            img = self.ui_cache[key] = smooth_down(big, (w, h))
-        self.screen.blit(img, rect.topleft)
+            k = 2
+            pad, b = round(size * 0.32) * k, size * k
+            big = pygame.Surface((b + 2 * pad, b + 2 * pad), pygame.SRCALPHA)
+            face = pygame.Rect(pad, pad, b, b)
+            depth = round(b * 0.07)
+            radius = b // 2 if shape == "round" else round(b * 0.24)
+            shadow = pygame.Surface(big.get_size(), pygame.SRCALPHA)
+            shadow.fill((20, 50, 70, 0))
+            pygame.draw.rect(shadow, (20, 50, 70, 130 if picked else 95),
+                             face.move(0, round(depth * (2.4 if picked else 2))), border_radius=radius)
+            big.blit(soften(shadow, max(2, b * 0.06)), (0, 0))
+            side = BLOCK_SIDE if base == BLOCK and not ring else darker(ring or base, 0.72)
+            pygame.draw.rect(big, side, face.move(0, depth), border_radius=radius)
+            pygame.draw.rect(big, ring or lighter(base, 0.45), face, border_radius=radius)
+            if ring:
+                m = round(b * 0.075)
+                pygame.draw.rect(big, BLOCK, face.inflate(-2 * m, -2 * m), border_radius=radius - m)
+            else:
+                m = max(1, round(b * 0.025))
+                pygame.draw.rect(big, base, pygame.Rect(face.x + m, face.y + m, b - 2 * m, b - m),
+                                 border_radius=max(1, radius - m))
+            side = big.get_width() // k
+            img = self.ui_cache[key] = smooth_down(big, (side, side))
+        return img
+
+    def draw_button(self, key, rect, picked, icon, base=BLOCK, shape="square"):
+        """Draw a block with an icon. icon is (cache key, function(size) -> surface).
+
+        Each one is built a bit oversized and kept, then scaled to however raised it is.
+        """
+        scale = 1.2
+        size = rect.w * BLOCK_SCALE
+        b = round(size * scale)
+        name = ("button", icon[0], b, picked, self.pick_color() if picked else None)
+        master = self.ui_cache.get(name)
+        if master is None and time.perf_counter() > self.build_until and key in self.last_button:
+            # Changing colour repaints most icons. Doing a few per frame keeps the
+            # pointer moving smoothly; the rest wear the old colour for a moment.
+            name = self.last_button[key]
+            master = self.ui_cache.get(name)
+        if master is None:
+            if len(self.ui_cache) > 500:
+                # Drop old pictures, but keep the ones on screen right now.
+                keep = set(self.last_button.values())
+                self.ui_cache = {n: img for n, img in self.ui_cache.items() if n in keep}
+            master = self.block(b, shape, base, picked).copy()
+            art = icon[1](b)
+            master.blit(art, art.get_rect(center=master.get_rect().center))
+            self.ui_cache[name] = master = master.premul_alpha()
+        self.last_button[key] = name
+        k = 1 + (PICKED_SCALE - 1) * self.lift.get(key, 0.0)
+        t = self.now - self.bounces.get(key, -10.0)
+        if t < BOUNCE_SECONDS:
+            # Pushed in, then a springy "boing" back out.
+            k *= 1 + 0.2 * math.sin(2.4 * math.pi * t / BOUNCE_SECONDS - 0.6) * (1 - t / BOUNCE_SECONDS)
+        side = round(master.get_width() / scale * k)
+        small = self.ui_cache.get((name, side))
+        if small is None:
+            small = self.ui_cache[name, side] = pygame.transform.smoothscale(master, (side, side))
+        self.screen.blit(small, small.get_rect(center=rect.center), special_flags=pygame.BLEND_PREMULTIPLIED)
+
+    def update_lift(self, dt):
+        """Raise the picked tool or stamp, and nudge up whatever the pointer is over."""
+        over = None if self.drawing else self.mouse
+        for key, rect in self.tool_buttons + self.stamp_buttons:
+            picked = key == self.tool or (self.tool == "stamp" and key == self.stamp_i)
+            goal = 1.0 if picked else 0.5 if over and rect.collidepoint(over) else 0.0
+            now = self.lift.get(key, 0.0)
+            step = dt * 8
+            self.lift[key] = min(goal, now + step) if goal > now else max(goal, now - step)
 
     def tool_icon(self, name, s):
         """A toolbar icon, drawn at 3x and scaled down so its edges are smooth."""
-        key = ("icon", name, s, self.color, self.size_i)
-        img = self.ui_cache.get(key)
-        if img is None:
-            big = pygame.Surface((s * 3, s * 3), pygame.SRCALPHA)
-            self.draw_tool_icon(big, name, s * 1.5, s * 1.5, s * 3, 3 * self.S)
-            img = self.ui_cache[key] = smooth_down(big, (s, s))
-        return img
+        big = pygame.Surface((s * 3, s * 3), pygame.SRCALPHA)
+        self.draw_tool_icon(big, name, s * 1.5, s * 1.5, s * 3)
+        return smooth_down(big, (s, s))
 
     def draw_toolbar(self):
-        scr = self.screen
-        pygame.draw.rect(scr, (255, 232, 170), (0, 0, self.TOOL_W, self.H - self.BAR_H))
-        for name, r in self.tool_buttons:
-            base = (255, 215, 215) if name == "clear" else WHITE
-            t = self.now - self.bounces.get(name, -10.0)
-            if t < BOUNCE_SECONDS:
-                # A quick springy "boing": swell up, then settle back.
-                k = 1 + 0.28 * math.sin(math.pi * t / BOUNCE_SECONDS) * (1 - t / BOUNCE_SECONDS)
-                face = pygame.Surface((r.w, r.h + math.ceil(5 * self.S)), pygame.SRCALPHA)
-                saved, self.screen = self.screen, face
-                self.button(r.move(-r.x, -r.y), name == self.tool, base)
-                self.screen = saved
-                face.blit(self.tool_icon(name, r.w), (0, 0))
-                w, h = face.get_size()
-                big = pygame.transform.smoothscale(face, (round(w * k), round(h * k)))
-                scr.blit(big, big.get_rect(center=(r.centerx, r.y + h / 2)))
-                continue
-            self.button(r, name == self.tool, base)
-            scr.blit(self.tool_icon(name, r.w), r.topleft)
+        # The picked one goes last, so it sits on top of its neighbours.
+        for name, r in sorted(self.tool_buttons, key=lambda b: b[0] == self.tool):
+            icon = ((name, self.color if name in COLORED_TOOLS else None, self.size_i if name == "size" else 0),
+                    lambda s, name=name: self.tool_icon(name, s))
+            self.draw_button(name, r, name == self.tool, icon, ACTIONS.get(name, BLOCK),
+                             "round" if name in ACTIONS else "square")
 
-    def draw_tool_icon(self, scr, name, cx, cy, s, k):
-        """Draw one toolbar icon centred on (cx, cy) in a box s wide; k scales fixed line widths."""
-        def lw(n):
-            return max(1, round(n * k))
+    def draw_tool_icon(self, scr, name, cx, cy, s):
+        """Draw one toolbar icon centred on (cx, cy) in a box s wide."""
+        u = s / 100
+
+        def P(x, y):
+            return (cx + x * u, cy + y * u)
+
+        def shape(col, pts, edge=None, r=3.0):
+            """Rounded shape with an outline, in hundredths of the icon."""
+            pts = [P(*p) for p in pts]
+            fat_polygon(scr, edge or darker(col), pts, (r + 2.4) * u)
+            fat_polygon(scr, col, pts, r * u)
 
         if name == "brush":
-            pygame.draw.line(scr, (150, 95, 50), (cx + s * 0.3, cy - s * 0.3),
-                             (cx - s * 0.02, cy + s * 0.02), max(lw(4), round(s * 0.12)))
-            pygame.draw.line(scr, (175, 175, 185), (cx, cy), (cx - s * 0.12, cy + s * 0.12),
-                             max(lw(5), round(s * 0.15)))
-            pygame.draw.circle(scr, self.color, (cx - s * 0.18, cy + s * 0.18), s * 0.14)
-            pygame.draw.circle(scr, darker(self.color), (cx - s * 0.18, cy + s * 0.18),
-                               s * 0.14, lw(3))
+            draw_paintbrush(scr, P(-31, 31), 88 * u, self.color, -math.pi / 4)
         elif name == "rainbow":
-            band = s * 0.036
-            c = (cx, cy + s * 0.08)
+            band = 4.2 * u
+            c = P(0, 14)
             for i, col in enumerate(RAINBOW):
-                pygame.draw.circle(scr, col, c, s * 0.4 - i * band,
-                                   draw_top_left=True, draw_top_right=True)
-            pygame.draw.circle(scr, (0, 0, 0, 0), c,
-                               s * 0.4 - 7 * band, draw_top_left=True, draw_top_right=True)
-            star = self.stamp_surface("star", GOLD, round(s * 0.46))
-            scr.blit(star, star.get_rect(center=(cx, cy + s * 0.2)))
+                pygame.draw.circle(scr, col, c, 41 * u - i * band, draw_top_left=True, draw_top_right=True)
+            pygame.draw.circle(scr, (0, 0, 0, 0), c, 41 * u - 7 * band, draw_top_left=True, draw_top_right=True)
+            star = self.stamp_surface("star", GOLD, round(46 * u))
+            scr.blit(star, star.get_rect(center=P(0, 16)))
         elif name == "railway":
             n = 13
-            pts = [(cx - s * 0.4 + i * s * 0.8 / (n - 1),
-                    cy + s * 0.2 - s * 0.07 * math.sin(i / (n - 1) * math.pi)) for i in range(n)]
+            pts = [P(-37 + i * 74 / (n - 1), 21 - 6 * math.sin(i / (n - 1) * math.pi)) for i in range(n)]
             heads = []
             for i in range(n):
                 a, b = pts[max(0, i - 1)], pts[min(n - 1, i + 1)]
                 d = math.hypot(b[0] - a[0], b[1] - a[1])
                 heads.append(((b[0] - a[0]) / d, (b[1] - a[1]) / d))
-            draw_track(scr, [pts[i] for i in range(n)], heads, s * 0.16)
-            icon = self.sprite("engine", None, round(s * 0.42), False)
-            scr.blit(icon, icon.get_rect(midbottom=(cx - s * 0.12, cy + s * 0.12)))
-            car = self.sprite("car", RAINBOW[4], round(s * 0.36), False)
-            scr.blit(car, car.get_rect(midbottom=(cx + s * 0.25, cy + s * 0.1)))
+            draw_track(scr, pts, heads, 14 * u)
+            icon = self.sprite("engine", None, round(62 * u), False)
+            scr.blit(icon, icon.get_rect(midbottom=P(0, 17)))
         elif name == "glitter":
-            spin = 0.0
-            for dx, dy, rr, col in ((-0.12, -0.1, 0.24, self.color), (0.2, 0.16, 0.15, GOLD),
-                                    (0.2, -0.24, 0.09, GOLD), (-0.22, 0.26, 0.1, GOLD)):
-                c = (cx + s * dx, cy + s * dy)
-                draw_sparkle(scr, INK, c, s * rr + lw(3), spin)
-                draw_sparkle(scr, col, c, s * rr, spin)
+            for dx, dy, r, col in ((-9, 4, 31, self.color), (24, -22, 16, GOLD), (24, 25, 12, GOLD)):
+                pts = []
+                for i in range(8):
+                    a, rr = i * math.pi / 4, r if i % 2 == 0 else r * 0.36
+                    pts.append((dx + rr * math.cos(a), dy + rr * math.sin(a)))
+                shape(col, pts, r=1.2)
         elif name == "text":
-            font = pygame.font.Font(None, round(s * 0.7))
+            font = pygame.font.Font(None, round(80 * u))
             letter = render_letter(font, "A", self.color)
-            scr.blit(letter, letter.get_rect(center=(cx - s * 0.06, cy + s * 0.04)))
-            bar = pygame.Rect(0, 0, max(lw(3), round(s * 0.05)), round(s * 0.42))
-            bar.center = (cx + s * 0.28, cy)
-            pygame.draw.rect(scr, INK, bar, border_radius=bar.w // 2)
+            scr.blit(letter, letter.get_rect(center=P(-8, 3)))
+            fat_line(scr, INK, P(29, -20), P(29, 20), 2.6 * u)
         elif name == "bucket":
-            body = [(cx - s * 0.26, cy - s * 0.12), (cx + s * 0.14, cy - s * 0.12),
-                    (cx + s * 0.08, cy + s * 0.3), (cx - s * 0.2, cy + s * 0.3)]
-            pygame.draw.polygon(scr, (150, 165, 185), body)
-            pygame.draw.polygon(scr, (60, 65, 75), body, lw(3))
-            handle = pygame.Rect(0, 0, s * 0.4, s * 0.36)
-            handle.midbottom = (cx - s * 0.06, cy - s * 0.04)
-            pygame.draw.arc(scr, (60, 65, 75), handle, 0, math.pi, lw(3))
-            spill = [(cx + s * 0.14, cy - s * 0.14), (cx + s * 0.3, cy + s * 0.05),
-                     (cx + s * 0.3, cy + s * 0.2), (cx + s * 0.2, cy + s * 0.05)]
-            paint = (cx - s * 0.26, cy - s * 0.2, s * 0.4, s * 0.12)
-            pygame.draw.ellipse(scr, self.color, paint)
-            pygame.draw.polygon(scr, self.color, spill)
-            pygame.draw.circle(scr, self.color, (cx + s * 0.3, cy + s * 0.27), s * 0.06)
-            pygame.draw.ellipse(scr, darker(self.color), paint, lw(2))
-            pygame.draw.circle(scr, darker(self.color), (cx + s * 0.3, cy + s * 0.27),
-                               s * 0.06, lw(2))
+            steel, edge = (188, 200, 216), (78, 88, 108)
+            ring = pygame.Rect(0, 0, 58 * u, 62 * u)
+            ring.center = P(0, -12)
+            pygame.draw.arc(scr, edge, ring, 0, math.pi, round(4.5 * u))
+            shape(steel, [(-27, -10), (27, -10), (20, 30), (-20, 30)], edge, 2.0)
+            fat_line(scr, lighter(steel, 0.7), P(-17, 4), P(-14, 25), 2.4 * u)
+            # Paint brimming over and running down the front.
+            runs = ((-9, 8), (4, 21), (17, 3))
+            col, dark = self.color, darker(self.color)
+            rim = pygame.Rect(0, 0, 62 * u, 18 * u)
+            rim.center = P(0, -11)
+            for c, grow in ((dark, 2.4), (col, 0)):
+                pygame.draw.ellipse(scr, c, rim.inflate(2 * grow * u, 2 * grow * u))
+                for x, y in runs:
+                    fat_line(scr, c, P(x, -8), P(x, y), (5.2 + grow) * u)
+            pygame.draw.ellipse(scr, col, rim)
+            fat_line(scr, lighter(col, 0.6), P(-17, -13), P(-4, -15), 1.8 * u)
         elif name == "eraser":
-            pts = rotated_rect_points(cx, cy, s * 0.6, s * 0.3, -0.6)
-            pygame.draw.polygon(scr, (255, 150, 175), pts)
-            pygame.draw.polygon(scr, (150, 60, 90), pts, lw(3))
-            tip = rotated_rect_points(cx - s * 0.18 * math.cos(0.6),
-                                      cy + s * 0.18 * math.sin(0.6), s * 0.24, s * 0.3, -0.6)
-            pygame.draw.polygon(scr, (120, 160, 255), tip)
-            pygame.draw.polygon(scr, (40, 70, 160), tip, lw(3))
+            def box(a, b):
+                ca, sa = math.cos(-0.65), math.sin(-0.65)
+                return [(x * ca - y * sa, x * sa + y * ca) for x, y in ((a, -14), (b, -14), (b, 14), (a, 14))]
+            shape((255, 142, 170), box(-32, 8), (168, 62, 96), 4.0)
+            shape((86, 142, 246), box(-2, 32), (40, 74, 164), 4.0)
+            a, b, *_ = box(4, 27)
+            fat_line(scr, (190, 214, 255), P(a[0] + 3, a[1] + 4), P(b[0] + 3, b[1] + 4), 1.9 * u)
         elif name == "music":
-            for i, dx, dy, k2 in ((0, -0.15, 0.06, 0.62), (5, 0.17, -0.08, 0.5)):
-                note = self.note_surface(i, round(s * k2), label=False)
-                scr.blit(note, note.get_rect(center=(cx + s * dx, cy + s * dy)))
+            for i, x, y, k in ((0, -15, 7, 64), (5, 18, -9, 50)):
+                note = self.note_surface(i, round(k * u), label=False)
+                scr.blit(note, note.get_rect(center=P(x, y)))
         elif name == "size":
-            for i, rad in enumerate((0.06, 0.1, 0.15)):
-                col = self.color if i == self.size_i else (205, 205, 215)
-                p = (cx + (i - 1) * s * 0.28, cy)
-                pygame.draw.circle(scr, col, p, s * rad)
-                pygame.draw.circle(scr, darker(col), p, s * rad, lw(2))
+            for i, (x, r) in enumerate(((-28, 6), (-9, 10), (20, 16))):
+                col = self.color if i == self.size_i else (212, 212, 220)
+                pygame.draw.circle(scr, darker(col, 0.55 if i == self.size_i else 0.82), P(x, 0), (r + 2.4) * u)
+                pygame.draw.circle(scr, col, P(x, 0), r * u)
         elif name == "undo":
-            col, edge = (60, 150, 255), (25, 70, 160)
-            ring = pygame.Rect(0, 0, s * 0.56, s * 0.56)
-            ring.center = (cx + s * 0.04, cy + s * 0.04)
-            for c, w in ((edge, round(s * 0.15)), (col, round(s * 0.1))):
-                pygame.draw.arc(scr, c, ring, -math.pi * 0.75, math.pi * 0.85, w)
-            tip = (ring.centerx + math.cos(math.pi * 0.85) * ring.w / 2,
-                   ring.centery - math.sin(math.pi * 0.85) * ring.h / 2)
-            head = [(tip[0] - s * 0.2, tip[1] - s * 0.02), (tip[0] + s * 0.06, tip[1] - s * 0.2),
-                    (tip[0] + s * 0.08, tip[1] + s * 0.14)]
-            pygame.draw.polygon(scr, col, head)
-            pygame.draw.polygon(scr, edge, head, lw(3))
+            # An arrow curling back to the left.
+            arc = [P(24 * math.cos(a), 4 - 24 * math.sin(a))
+                   for a in (math.radians(-75 + i * 5) for i in range(46))]
+            for a, b in zip(arc, arc[1:]):
+                fat_line(scr, WHITE, a, b, 5 * u)
+            fat_polygon(scr, WHITE, [P(-37, -8), P(-7, -14), P(-24, 12)], 3 * u)
         elif name == "clear":
-            can = [(cx - s * 0.22, cy - s * 0.14), (cx + s * 0.22, cy - s * 0.14),
-                   (cx + s * 0.17, cy + s * 0.32), (cx - s * 0.17, cy + s * 0.32)]
-            pygame.draw.polygon(scr, (130, 140, 155), can)
-            pygame.draw.polygon(scr, (60, 65, 75), can, lw(3))
-            for dx in (-0.08, 0, 0.08):
-                pygame.draw.line(scr, (60, 65, 75), (cx + s * dx, cy - s * 0.06),
-                                 (cx + s * dx * 0.85, cy + s * 0.25), lw(3))
-            lid = pygame.Rect(0, 0, s * 0.56, s * 0.08)
-            lid.center = (cx, cy - s * 0.2)
-            pygame.draw.rect(scr, (130, 140, 155), lid, border_radius=lw(4))
-            pygame.draw.rect(scr, (60, 65, 75), lid, lw(3), border_radius=lw(4))
-            knob = pygame.Rect(0, 0, s * 0.16, s * 0.07)
-            knob.midbottom = lid.midtop
-            pygame.draw.rect(scr, (60, 65, 75), knob, lw(3), border_radius=lw(3))
+            fat_polygon(scr, WHITE, [P(-18, -10), P(18, -10), P(14, 27), P(-14, 27)], 4 * u)
+            for x in (-8, 0, 8):
+                fat_line(scr, ACTIONS["clear"], P(x, 0), P(x * 0.85, 20), 2 * u)
+            fat_line(scr, WHITE, P(-23, -23), P(23, -23), 4 * u)
+            fat_line(scr, WHITE, P(-6, -31), P(6, -31), 3.4 * u)
 
     def draw_stampbar(self):
-        scr = self.screen
-        pygame.draw.rect(scr, (195, 232, 255),
-                         (self.W - self.TOOL_W, 0, self.TOOL_W, self.H - self.BAR_H))
-        if self.christmas:
-            self.draw_christmas_column()
-        icon_size = round(self.stamp_size * 0.8)
-        for i, r in self.stamp_buttons:
-            self.button(r, self.tool == "stamp" and i == self.stamp_i)
-            icon = self.stamp_surface(self.stamps[i], self.color, icon_size)
-            scr.blit(icon, icon.get_rect(center=r.center))
+        if self.season:
+            self.draw_season_scene()
+        for i, r in sorted(self.stamp_buttons, key=lambda b: b[0] == self.stamp_i):
+            shape = self.stamps[i]
+            icon = ((shape, self.color), lambda s, shape=shape: self.stamp_surface(shape, self.color, round(s * 0.8)))
+            self.draw_button(i, r, self.tool == "stamp" and i == self.stamp_i, icon)
 
-    def draw_christmas_column(self):
-        """A deep green strip with gently falling snow behind the Christmas stamps."""
-        S = self.S
-        strip = pygame.Rect(self.W - 2 * self.TOOL_W, 0, self.TOOL_W, self.H - self.BAR_H)
-        pygame.draw.rect(self.screen, (40, 120, 70), strip)
+    def draw_season_scene(self):
+        """Something gently moving in the tray behind the seasonal stamps."""
+        S, scr = self.S, self.screen
+        m = round(12 * S)
+        strip = pygame.Rect(self.W - 2 * self.TOOL_W + m, m, self.TOOL_W - 2 * m, self.H - self.BAR_H - m)
+        scr.set_clip(strip)
         rnd = random.Random(25)
-        for _ in range(40):
-            x = strip.x + rnd.uniform(0, strip.w)
-            speed = rnd.uniform(12, 30) * S
-            y = (rnd.uniform(0, strip.h) + self.now * speed) % strip.h
-            x += math.sin(self.now * 0.8 + y * 0.02) * 4 * S
-            pygame.draw.circle(self.screen, (235, 245, 255), (x, y), rnd.uniform(1.5, 3.5) * S)
+        if self.season == "newyear":
+            # A night sky: every star twinkles in its own time.
+            for i in range(46):
+                pos = strip.x + rnd.uniform(0, strip.w), strip.y + rnd.uniform(0, strip.h)
+                glow = 0.5 + 0.5 * math.sin(self.now * rnd.uniform(1.2, 2.6) + rnd.uniform(0, 6))
+                col = (GOLD, WHITE, (150, 205, 255), (255, 170, 215))[i % 4]
+                draw_sparkle(scr, col, pos, rnd.uniform(5, 11) * S * (0.35 + 0.65 * glow), rnd.uniform(0, 1))
+        else:
+            shape, colors, n = {
+                "christmas": (None, None, 40),
+                "stpatricks": ("shamrock", [(96, 190, 110), (120, 206, 120)], 16),
+                "easter": ("flower", [(255, 214, 236), (255, 244, 200)], 16),
+                "halloween": ("bat", [(52, 32, 88), (62, 40, 100)], 14)}[self.season]
+            for i in range(n):
+                x = strip.x + rnd.uniform(0, strip.w)
+                speed = rnd.uniform(12, 30) * S
+                size = rnd.uniform(1.5, 3.5) * S if shape is None else round(rnd.choice((20, 26, 32)) * S)
+                span = strip.h + 2 * size
+                drop = (rnd.uniform(0, span) + self.now * speed) % span
+                y = strip.y - size + (span - drop if self.season == "halloween" else drop)
+                x += math.sin(self.now * 0.8 + y * 0.02) * 4 * S
+                if shape is None:
+                    pygame.draw.circle(scr, (235, 245, 255), (x, y), size)
+                else:
+                    img = self.stamp_surface(shape, colors[i % 2], size)
+                    scr.blit(img, img.get_rect(center=(x, y)))
+        scr.set_clip(None)
+
+    def paint_pot(self, i, w, h, picked):
+        """A white china pan of wet paint, like the ones in a watercolour tin."""
+        key = ("pot", i, w, h, picked)
+        img = self.ui_cache.get(key)
+        if img is None:
+            col = PALETTE[i][1]
+            pale = luma(col) > 235
+            k = 2
+            pad = round(h * 0.3) * k
+            W, H = w * k, h * k
+            big = pygame.Surface((W + 2 * pad, H + 2 * pad), pygame.SRCALPHA)
+            pan = pygame.Rect(pad, pad, W, H)
+            shadow = pygame.Surface(big.get_size(), pygame.SRCALPHA)
+            shadow.fill((20, 50, 70, 0))
+            pygame.draw.rect(shadow, (20, 50, 70, 120), pan.move(0, round(H * 0.12)), border_radius=H // 2)
+            big.blit(soften(shadow, max(2, H * 0.08)), (0, 0))
+            if picked:
+                m = round(H * 0.075)
+                ring = self.pick_color()
+                pygame.draw.rect(big, darker(ring, 0.72), pan.inflate(2 * m, 2 * m).move(0, round(H * 0.05)),
+                                 border_radius=H // 2 + m)
+                pygame.draw.rect(big, ring, pan.inflate(2 * m, 2 * m), border_radius=H // 2 + m)
+            else:
+                pygame.draw.rect(big, (200, 194, 188), pan.move(0, round(H * 0.05)), border_radius=H // 2)
+            pygame.draw.rect(big, (255, 253, 248), pan, border_radius=H // 2)
+            m = round(H * 0.1)
+            well = pan.inflate(-2 * m, -2 * m)
+            pygame.draw.rect(big, (200, 196, 192) if pale else darker(col, 0.62), well, border_radius=well.h // 2)
+            # The paint sits a little below the rim, lit from the top left.
+            d = round(H * 0.06)
+            paint = pygame.Rect(well.x + d // 2, well.y + d, well.w - d, well.h - d)
+            pygame.draw.rect(big, col, paint, border_radius=paint.h // 2)
+            shine = (226, 224, 230) if pale else lighter(col, 0.7)
+            R = paint.h * 0.33
+            cx, cy = paint.x + paint.h / 2, paint.centery
+            arc = [(cx + R * math.cos(a), cy + R * math.sin(a)) for a in
+                   (math.radians(190 + j * 8) for j in range(11))]
+            if paint.w > paint.h * 1.3:
+                arc.append((cx + paint.w * 0.12, cy - R))
+            for a, b in zip(arc, arc[1:]):
+                fat_line(big, shine, a, b, H * 0.027)
+            dot = arc[-1][0] + H * 0.13
+            pygame.draw.circle(big, shine, (dot, cy - R * (1 if paint.w > paint.h * 1.3 else 0.85)), H * 0.027)
+            img = self.ui_cache[key] = smooth_down(big, (big.get_width() // k, big.get_height() // k))
+        return img
 
     def draw_palette(self):
-        scr = self.screen
-        top = self.H - self.BAR_H
-        pygame.draw.rect(scr, (232, 218, 255), (0, top, self.W, self.BAR_H))
-        S = self.S
-        pygame.draw.line(scr, (190, 170, 230), (0, top), (self.W, top), round(4 * S))
+        h = self.swatch_r * 2.1
+        w = max(h, min(self.swatch_spacing * 0.76, h * 2))
         age = max(0.0, self.now - self.color_changed_at)
-        for i, ((_, col), (x, y)) in enumerate(zip(PALETTE, self.swatches)):
-            r = self.swatch_r
+        order = sorted(range(len(PALETTE)), key=lambda i: i == self.color_i)
+        for i in order:
+            k = 1.0
             if i == self.color_i:
-                r *= 1.3 + 0.25 * max(0.0, 1 - age * 4) * abs(math.sin(age * 20))
-                pygame.draw.aacircle(scr, INK, (x, y), r + 9 * S)
-                pygame.draw.aacircle(scr, WHITE, (x, y), r + 6 * S)
-            pygame.draw.aacircle(scr, darker(col, 0.7), (x, y + 4 * S), r)
-            pygame.draw.aacircle(scr, col, (x, y), r)
-            pygame.draw.aacircle(scr, darker(col), (x, y), r, round(3 * S))
+                # The chosen pan jumps up bigger, ringed in its own colour.
+                k = 1 + 0.18 * ease_out_back(min(1.0, age / 0.25))
+            pot = self.paint_pot(i, round(w * k), round(h * k), i == self.color_i)
+            self.screen.blit(pot, pot.get_rect(center=self.swatches[i]))
 
     def draw_cursor(self):
         scr = self.screen
@@ -2449,15 +3447,18 @@ class App:
             # Kept fully on screen, even right at the edges.
             r = 20 * S
             x, y = self.locator_pos(r)
-            pygame.draw.aacircle(scr, INK, (x, y), r + 5 * S)
-            pygame.draw.aacircle(scr, WHITE, (x, y), r + 2 * S)
+            pygame.draw.aacircle(scr, INK, (x, y), r + 7 * S)
+            pygame.draw.aacircle(scr, WHITE, (x, y), r + 5 * S)
             pygame.draw.aacircle(scr, self.color, (x, y), r)
+            pygame.draw.aacircle(scr, lighter(self.color, 0.7), (x - r * 0.35, y - r * 0.35), r * 0.22)
             return
         if self.tool == "brush":
             r = self.size["brush"]
             pygame.draw.aacircle(scr, self.color, (x, y), r)
             pygame.draw.aacircle(scr, INK, (x, y), r + 2 * S, round(2 * S))
             pygame.draw.aacircle(scr, WHITE, (x, y), r + 3 * S, max(1, round(S)))
+            brush = self.brush_cursor()
+            scr.blit(brush, brush.get_rect(bottomleft=(x - 8 * S, y + 8 * S)))
         elif self.tool == "railway":
             tx, ty = self.tdir
             step = self.rail_step
@@ -2515,6 +3516,17 @@ class App:
             star = pygame.transform.rotozoom(star, math.sin(self.now * 3) * 12, 1)
             scr.blit(star, star.get_rect(center=(x, y)))
 
+    def brush_cursor(self):
+        """A paintbrush dipped in the current colour, its tip 8 design pixels in from the bottom left."""
+        key = ("brush cursor", self.color)
+        img = self.ui_cache.get(key)
+        if img is None:
+            side, m = round(110 * self.S), 8 * self.S
+            big = pygame.Surface((side * 3, side * 3), pygame.SRCALPHA)
+            draw_paintbrush(big, (m * 3, (side - m) * 3), 130 * self.S * 3, self.color, -math.pi / 4)
+            img = self.ui_cache[key] = smooth_down(big, (side, side))
+        return img
+
     def is_wiggle(self):
         dist = sum(math.hypot(dx, dy) for _, dx, dy in self.shake)
         turns = 0
@@ -2549,6 +3561,15 @@ class App:
             pygame.draw.aacircle(scr, WHITE, pos, r + 2 * S)
             pygame.draw.aacircle(scr, self.color, pos, r)
 
+    def draw_card(self, s, radius):
+        """Fill s with a message card: the same painted block as the buttons."""
+        r = s.get_rect()
+        edge, depth = max(2, round(3 * self.S)), round(8 * self.S)
+        pygame.draw.rect(s, BIRCH_DARK, r, border_radius=radius)
+        pygame.draw.rect(s, BIRCH, (r.x, r.y, r.w, r.h - depth + edge), border_radius=radius)
+        pygame.draw.rect(s, CARD, (r.x + edge, r.y + edge, r.w - 2 * edge, r.h - depth - edge),
+                         border_radius=max(1, radius - edge))
+
     def draw_volume_osd(self):
         """A little speaker and volume bar at the top of the screen."""
         scr, S = self.screen, self.S
@@ -2557,13 +3578,13 @@ class App:
         panel.midtop = (self.W // 2, round(30 * S))
         shade = pygame.Surface(panel.size, pygame.SRCALPHA)
         shade.set_alpha(round(255 * min(1.0, (until - self.now) / 0.3)))
-        pygame.draw.rect(shade, (20, 20, 30, 215), shade.get_rect(), border_radius=round(24 * S))
+        self.draw_card(shade, round(24 * S))
         # Speaker.
         cx, cy = 48 * S, panel.h / 2
         body = [(cx - 22 * S, cy - 10 * S), (cx - 10 * S, cy - 10 * S), (cx + 6 * S, cy - 24 * S),
                 (cx + 6 * S, cy + 24 * S), (cx - 10 * S, cy + 10 * S), (cx - 22 * S, cy + 10 * S)]
-        pygame.draw.polygon(shade, WHITE, body)
-        pygame.draw.aalines(shade, WHITE, True, body)
+        pygame.draw.polygon(shade, INK, body)
+        pygame.draw.aalines(shade, INK, True, body)
         if muted:
             for d in (-1, 1):
                 pygame.draw.line(shade, (255, 90, 90), (cx + 14 * S, cy - 12 * S * d),
@@ -2572,15 +3593,15 @@ class App:
             for i in range(1, 3):
                 ring = pygame.Rect(0, 0, 26 * S * i, 26 * S * i)
                 ring.center = (cx + 4 * S, cy)
-                pygame.draw.arc(shade, WHITE, ring, -0.8, 0.8, round(4 * S))
+                pygame.draw.arc(shade, INK, ring, -0.8, 0.8, round(4 * S))
         # Bar.
         bar = pygame.Rect(round(100 * S), 0, panel.w - round(130 * S), round(18 * S))
         bar.centery = panel.h // 2
-        pygame.draw.rect(shade, (80, 80, 95), bar, border_radius=bar.h // 2)
+        pygame.draw.rect(shade, (224, 214, 198), bar, border_radius=bar.h // 2)
         if level is not None and level > 0:
             fill = bar.copy()
             fill.w = max(bar.h, round(bar.w * min(1.0, level)))
-            pygame.draw.rect(shade, (150, 150, 160) if muted else (255, 200, 0), fill,
+            pygame.draw.rect(shade, (150, 150, 160) if muted else (255, 170, 0), fill,
                              border_radius=bar.h // 2)
         scr.blit(shade, panel)
 
@@ -2590,15 +3611,15 @@ class App:
         panel = pygame.Rect(0, 0, round(620 * S), round(120 * S))
         panel.midtop = (self.W // 2, round(30 * S))
         shade = pygame.Surface(panel.size, pygame.SRCALPHA)
-        pygame.draw.rect(shade, (20, 20, 30, 215), shade.get_rect(), border_radius=round(24 * S))
+        self.draw_card(shade, round(24 * S))
         scr.blit(shade, panel)
         ring = pygame.Rect(0, 0, round(80 * S), round(80 * S))
         ring.midleft = (panel.x + round(24 * S), panel.centery)
-        pygame.draw.aacircle(scr, (80, 80, 95), ring.center, 40 * S, round(8 * S))
+        pygame.draw.aacircle(scr, (224, 214, 198), ring.center, 40 * S, round(8 * S))
         p = min(1.0, self.exit_hold / EXIT_HOLD_SECONDS)
-        pygame.draw.arc(scr, (255, 200, 0), ring, math.pi / 2 - 2 * math.pi * p, math.pi / 2, round(8 * S))
-        msg = self.font.render("Keep holding to exit...", True, WHITE)
-        sub = self.font.render("(the picture will be saved)", True, (190, 190, 200))
+        pygame.draw.arc(scr, (255, 170, 0), ring, math.pi / 2 - 2 * math.pi * p, math.pi / 2, round(8 * S))
+        msg = self.font.render("Keep holding to exit...", True, INK)
+        sub = self.font.render("(the picture will be saved)", True, (110, 104, 116))
         scr.blit(msg, (ring.right + 24 * S, panel.centery - msg.get_height() - 2 * S))
         scr.blit(sub, (ring.right + 24 * S, panel.centery + 4 * S))
 
@@ -2609,26 +3630,26 @@ class App:
         panel = pygame.Rect(0, 0, round(max(720 * S, self.font.size("x" * 52)[0])), round(250 * S))
         panel.center = self.canvas_rect.center
         shade = pygame.Surface(panel.size, pygame.SRCALPHA)
-        pygame.draw.rect(shade, (20, 20, 30, 230), shade.get_rect(), border_radius=round(28 * S))
-        title = self.font.render("To close Euan Paint, hold these keys together:", True, WHITE)
+        self.draw_card(shade, round(28 * S))
+        title = self.font.render("To close Euan Paint, hold these keys together:", True, INK)
         shade.blit(title, title.get_rect(midtop=(panel.w / 2, 28 * S)))
         big = pygame.font.Font(None, round(64 * S))
         caps = [big.render(k, True, INK) for k in ("Ctrl", "Shift", "Q")]
-        plus = big.render("+", True, WHITE)
+        plus = big.render("+", True, INK)
         pad, gap = round(44 * S), round(30 * S)
         widths = [c.get_width() + pad for c in caps]
         x = (panel.w - sum(widths) - 2 * (plus.get_width() + gap)) / 2
         for i, (cap, w) in enumerate(zip(caps, widths)):
             key = pygame.Rect(round(x), round(88 * S), w, round(82 * S))
             pygame.draw.rect(shade, (150, 150, 165), key.move(0, round(6 * S)), border_radius=round(14 * S))
-            pygame.draw.rect(shade, (245, 245, 250), key, border_radius=round(14 * S))
+            pygame.draw.rect(shade, WHITE, key, border_radius=round(14 * S))
             shade.blit(cap, cap.get_rect(center=key.center))
             x += w
             if i < 2:
                 shade.blit(plus, plus.get_rect(center=(x + (plus.get_width() + gap) / 2, key.centery)))
                 x += plus.get_width() + gap
         sub = self.font.render(f"for {EXIT_HOLD_SECONDS:g} seconds. The picture is saved automatically.",
-                               True, (200, 200, 215))
+                               True, (110, 104, 116))
         shade.blit(sub, sub.get_rect(midbottom=(panel.w / 2, panel.h - 26 * S)))
         shade.set_alpha(round(255 * fade))
         scr.blit(shade, panel)
@@ -2701,8 +3722,8 @@ def main():
                     help="run in a normal window that can be closed (for grown-ups testing)")
     ap.add_argument("--no-sound", action="store_true", help="turn off sound effects")
     ap.add_argument("--no-voice", action="store_true", help="don't speak colour names")
-    ap.add_argument("--christmas", choices=["auto", "on", "off"], default="auto",
-                    help="Christmas stamps: auto shows them 1-25 December (default)")
+    ap.add_argument("--season", choices=["auto", "off", *SEASONS], default="auto",
+                    help="which seasonal stamps to show: auto goes by the date (default)")
     ap.add_argument("--make-icon", metavar="PNG", help="write the app icon to PNG and exit")
     args = ap.parse_args()
 
@@ -2715,7 +3736,7 @@ def main():
     sounds = Sounds(enabled=not args.no_sound)
     App(screen, sounds, voice=not args.no_voice, windowed=args.windowed,
         window=window, mouse_scale=mouse_scale,
-        christmas={"auto": None, "on": True, "off": False}[args.christmas]).run()
+        season=None if args.season == "off" else args.season).run()
     pygame.quit()
 
 
