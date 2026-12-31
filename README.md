@@ -59,14 +59,24 @@ undo and the bin) do something straight away.
 
 **Stamps (right):** star, heart, smiley, flower, sun, fish, car, train,
 butterfly and rocket. They come out in the current colour with a pop and
-confetti, and each one makes its own noise: the car beeps, the fish blows
-bubbles, the rocket whooshes, the train toots. Drag to leave a trail of them.
+confetti, then each one puts on a little show with its own noise: the rocket
+fires its engine and lifts off, the car revs and drives with its wheels turning,
+the fish swims and blows bubbles, the heart beats. After a second or so it
+settles into the picture. Drag to leave a trail of them.
 
-**Christmas stamps (1 to 25 December):** a second column of stamps appears, on
-a green strip with falling snow: a Christmas tree, a snowman, a present, a
-candy cane and a jingle bell, each with its own sound. The everyday stamps stay
-where they always are. Pressing keys can pop up Christmas shapes too. From 26
-December they go away until next year.
+**Seasonal stamps:** at special times of year a second column of stamps appears
+on a tray of its own, each with its own sound. The everyday stamps stay where
+they always are, and pressing keys can pop up the seasonal shapes too.
+
+| Season | When | Stamps |
+| --- | --- | --- |
+| New Year | 26 December to 2 January | firework, clock, party hat, balloon, party popper |
+| St Patrick's Day | 11 to 17 March | shamrock, pot of gold, green hat, harp, horseshoe |
+| Easter | two weeks before Easter Sunday, to Easter Monday | egg, chick, bunny, lamb, basket |
+| Halloween | 15 to 31 October | pumpkin, ghost, bat, witch's hat, cat |
+| Christmas | 1 to 25 December | tree, snowman, present, candy cane, jingle bell |
+
+If St Patrick's Day and Easter overlap, St Patrick's Day goes first.
 
 **Colours (bottom):** 14 pans of paint. Click one, or just scroll.
 
@@ -146,7 +156,7 @@ something was drawn.
 | `--windowed` | Opens in a normal window you can close, for trying things out |
 | `--no-sound` | No sound effects |
 | `--no-voice` | Doesn't say colour names |
-| `--christmas on` / `off` | Show or hide the Christmas stamps whatever the date (normally they show 1 to 25 December) |
+| `--season NAME` | Shows one season's stamps whatever the date: `newyear`, `stpatricks`, `easter`, `halloween` or `christmas`. `off` hides them; `auto` (the default) goes by the date |
 | `--make-icon FILE.png` | Writes the app icon to a file and exits (used by `install.sh`) |
 
 ## Troubleshooting
