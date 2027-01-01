@@ -3324,12 +3324,15 @@ class App:
                 pygame.draw.circle(scr, darker(col, 0.55 if i == self.size_i else 0.82), P(x, 0), (r + 2.4) * u)
                 pygame.draw.circle(scr, col, P(x, 0), r * u)
         elif name == "undo":
-            # An arrow curling back to the left.
-            arc = [P(24 * math.cos(a), 4 - 24 * math.sin(a))
-                   for a in (math.radians(-75 + i * 5) for i in range(46))]
-            for a, b in zip(arc, arc[1:]):
-                fat_line(scr, WHITE, a, b, 5 * u)
-            fat_polygon(scr, WHITE, [P(-37, -8), P(-7, -14), P(-24, 12)], 3 * u)
+            # A U-turn arrow. Its shaft runs straight into the middle of the head,
+            # so the head sits square on the line.
+            path = [(-14, -11), (9, -11)]
+            path += [(9 + 17 * math.cos(a), 6 + 17 * math.sin(a))
+                     for a in (math.radians(-90 + i * 6) for i in range(31))]
+            path += [(-12, 23)]
+            for a, b in zip(path, path[1:]):
+                fat_line(scr, WHITE, P(*a), P(*b), 5 * u)
+            fat_polygon(scr, WHITE, [P(-34, -11), P(-14, -26), P(-14, 4)], 3 * u)
         elif name == "clear":
             fat_polygon(scr, WHITE, [P(-18, -10), P(18, -10), P(14, 27), P(-14, 27)], 4 * u)
             for x in (-8, 0, 8):
